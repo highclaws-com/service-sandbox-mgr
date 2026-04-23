@@ -494,8 +494,9 @@ def create_db_credentials():
         # Create user and DB (requires autocommit)
         with get_db_connection(autocommit=True) as conn:
             conn.execute(
-                sql.SQL("CREATE USER {} WITH PASSWORD %s").format(sql.Identifier(username)),
-                [password]
+                sql.SQL("CREATE USER {} WITH PASSWORD {}").format(
+                    sql.Identifier(username), sql.Literal(password)
+                )
             )
             conn.execute(
                 sql.SQL("CREATE DATABASE {} OWNER {}").format(
@@ -503,7 +504,9 @@ def create_db_credentials():
                 )
             )
             conn.execute(
-                sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(sql.Identifier(db_name))
+                sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(
+                    sql.Identifier(db_name)
+                )
             )
 
         # Insert into credentials table
