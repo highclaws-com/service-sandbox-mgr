@@ -21,6 +21,7 @@ DB_PORT = os.environ.get("DB_PORT")
 DB_USER = os.environ.get("DB_USER")
 DB_PASSWORD = os.environ.get("DB_PASSWORD")
 DB_NAME = os.environ.get("DB_NAME")
+MAX_USER_DATABASES = int(os.environ.get("MAX_USER_DATABASES", "2"))
 
 
 def get_db_connection(autocommit=False):
@@ -480,14 +481,35 @@ def close_browser_tabs():
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/api/v1/db/new")
-def create_db_credentials():
+@app.post("/api/v1/db/{name}")
+def create_user_db(name: str):
     if not DB_PASSWORD:
         raise HTTPException(status_code=500, detail="Database credentials not configured in manager")
 
+    if not is_valid_disk_name(name):
+        raise HTTPException(status_code=400, detail="Invalid database name.")
+
+    db_name = f"db_{name}"
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1 FROM sandbox_mgr_credentials WHERE db_name = %s", (db_name,))
+                if cur.fetchone():
+                    raise HTTPException(status_code=409, detail="Database name already exists")
+
+                cur.execute("SELECT COUNT(*) FROM sandbox_mgr_credentials")
+                if cur.fetchone()[0] >= MAX_USER_DATABASES:
+                    raise HTTPException(
+                        status_code=403,
+                        detail=f"Maximum of {MAX_USER_DATABASES} databases allowed"
+                    )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
     suffix = secrets.token_hex(4)
     username = f"user_{suffix}"
-    db_name = f"db_{suffix}"
     password = secrets.token_urlsafe(16)
 
     try:
@@ -516,18 +538,55 @@ def create_db_credentials():
                 (username, db_name, password)
             )
 
-        return {"status": "ok", "username": username, "db_name": db_name, "password": password}
+        return {
+            "status": "ok",
+            "username": username,
+            "db_name": db_name,
+            "password": password,
+            "db_host": DB_HOST,
+            "db_port": DB_PORT
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/api/v1/db/{name}")
+def delete_user_db(name: str):
+    if not DB_PASSWORD:
+        raise HTTPException(status_code=500, detail="Database credentials not configured in manager")
+
+    db_name = f"db_{name}"
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT username FROM sandbox_mgr_credentials WHERE db_name = %s", (db_name,))
+                row = cur.fetchone()
+                if not row:
+                    raise HTTPException(status_code=404, detail="Database credentials not found")
+                username = row[0]
+
+        # Drop DB and User (requires autocommit)
+        with get_db_connection(autocommit=True) as conn:
+            conn.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(db_name)))
+            conn.execute(sql.SQL("DROP USER IF EXISTS {}").format(sql.Identifier(username)))
+
+        # Delete from credentials table
+        with get_db_connection(autocommit=True) as conn:
+            conn.execute("DELETE FROM sandbox_mgr_credentials WHERE db_name = %s", (db_name,))
+
+        return {"status": "ok", "db_name": db_name}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/api/v1/db/list")
-def list_db_credentials(limit: int = 10, start: int = 0):
+def list_db_and_tables():
     if not DB_PASSWORD:
         raise HTTPException(status_code=500, detail="Database credentials not configured in manager")
 
     try:
-        limit = min(limit, 100)
         with get_db_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT COUNT(*) FROM sandbox_mgr_credentials")
@@ -536,22 +595,41 @@ def list_db_credentials(limit: int = 10, start: int = 0):
                 cur.execute("""
                     SELECT username, db_name, password, created_at
                     FROM sandbox_mgr_credentials
-                    ORDER BY id DESC LIMIT %s OFFSET %s
-                    """,
-                    (limit, start)
-                )
+                    ORDER BY id DESC
+                    """)
                 rows = cur.fetchall()
 
         items = []
         for row in rows:
+            db_name = row[1]
+            tables = []
+            try:
+                with psycopg.connect(
+                    host=DB_HOST, port=DB_PORT,
+                    user=row[0], password=row[2], dbname=db_name
+                ) as conn_db:
+                    with conn_db.cursor() as cur:
+                        cur.execute(
+                            "SELECT tablename FROM pg_catalog.pg_tables "
+                            "WHERE schemaname != 'pg_catalog' "
+                            "AND schemaname != 'information_schema' "
+                            "LIMIT 50"
+                        )
+                        tables = [r[0] for r in cur.fetchall()]
+            except Exception as e:
+                print(f"Failed to fetch tables for {db_name}: {e}")
+
             items.append({
+                "db_host": DB_HOST,
+                "db_port": DB_PORT,
                 "username": row[0],
-                "db_name": row[1],
+                "db_name": db_name,
                 "password": row[2],
-                "created_at": row[3].isoformat() if row[3] else None
+                "created_at": row[3].isoformat() if row[3] else None,
+                "tables": tables
             })
 
-        return {"status": "ok", "total": total, "items": items, "limit": limit, "start": start}
+        return {"status": "ok", "total": total, "items": items}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
