@@ -233,6 +233,13 @@ def get_overview():
     except Exception as e:
         overview["browser"] = {"status": "error", "detail": str(e)}
 
+    try:
+        overview["db"] = list_db_and_tables()
+    except HTTPException as e:
+        overview["db"] = {"status": "error", "detail": e.detail}
+    except Exception as e:
+        overview["db"] = {"status": "error", "detail": str(e)}
+
     return overview
 
 
