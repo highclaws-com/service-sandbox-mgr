@@ -581,7 +581,7 @@ def delete_user_db(name: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/api/v1/db/list")
+@app.get("/api/v1/db")
 def list_db_and_tables():
     if not DB_PASSWORD:
         raise HTTPException(status_code=500, detail="Database credentials not configured in manager")
