@@ -12,6 +12,44 @@ from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 
+import psycopg
+from psycopg import sql
+
+# Database Configuration
+DB_HOST = os.environ.get("DB_HOST")
+DB_PORT = os.environ.get("DB_PORT")
+DB_USER = os.environ.get("DB_USER")
+DB_PASSWORD = os.environ.get("DB_PASSWORD")
+DB_NAME = os.environ.get("DB_NAME")
+
+
+def get_db_connection(autocommit=False):
+    return psycopg.connect(
+        host=DB_HOST,
+        port=DB_PORT,
+        user=DB_USER,
+        password=DB_PASSWORD,
+        dbname=DB_NAME,
+        autocommit=autocommit
+    )
+
+
+def init_db():
+    try:
+        with get_db_connection(autocommit=True) as conn:
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS sandbox_mgr_credentials (
+                    id SERIAL PRIMARY KEY,
+                    username TEXT NOT NULL,
+                    db_name TEXT NOT NULL,
+                    password TEXT NOT NULL,
+                    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+    except Exception as e:
+        print(f"Failed to initialize database table: {e}")
+
+
 # JuiceFS
 JFS_MNT = os.environ["JFS_MNT"]
 INIT_DISK_NAME = os.environ["INIT_DISK_NAME"]
@@ -130,6 +168,8 @@ def monitor_disk_activity():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    init_db()
+
     thread_activity = threading.Thread(target=monitor_disk_activity, daemon=True)
     thread_activity.start()
 
@@ -436,6 +476,79 @@ def close_browser_tabs():
                 pass
 
         return {"status": "ok"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/v1/db/new")
+def create_db_credentials():
+    if not DB_PASSWORD:
+        raise HTTPException(status_code=500, detail="Database credentials not configured in manager")
+
+    suffix = secrets.token_hex(4)
+    username = f"user_{suffix}"
+    db_name = f"db_{suffix}"
+    password = secrets.token_urlsafe(16)
+
+    try:
+        # Create user and DB (requires autocommit)
+        with get_db_connection(autocommit=True) as conn:
+            conn.execute(
+                sql.SQL("CREATE USER {} WITH PASSWORD %s").format(sql.Identifier(username)),
+                [password]
+            )
+            conn.execute(
+                sql.SQL("CREATE DATABASE {} OWNER {}").format(
+                    sql.Identifier(db_name), sql.Identifier(username)
+                )
+            )
+            conn.execute(
+                sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(sql.Identifier(db_name))
+            )
+
+        # Insert into credentials table
+        with get_db_connection(autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO sandbox_mgr_credentials (username, db_name, password) VALUES (%s, %s, %s)",
+                (username, db_name, password)
+            )
+
+        return {"status": "ok", "username": username, "db_name": db_name, "password": password}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/v1/db/list")
+def list_db_credentials(limit: int = 10, start: int = 0):
+    if not DB_PASSWORD:
+        raise HTTPException(status_code=500, detail="Database credentials not configured in manager")
+
+    try:
+        limit = min(limit, 100)
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT COUNT(*) FROM sandbox_mgr_credentials")
+                total = cur.fetchone()[0]
+
+                cur.execute("""
+                    SELECT username, db_name, password, created_at
+                    FROM sandbox_mgr_credentials
+                    ORDER BY id DESC LIMIT %s OFFSET %s
+                    """,
+                    (limit, start)
+                )
+                rows = cur.fetchall()
+
+        items = []
+        for row in rows:
+            items.append({
+                "username": row[0],
+                "db_name": row[1],
+                "password": row[2],
+                "created_at": row[3].isoformat() if row[3] else None
+            })
+
+        return {"status": "ok", "total": total, "items": items, "limit": limit, "start": start}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
