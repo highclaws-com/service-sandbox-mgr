@@ -7,5 +7,7 @@ dependencies = [
     "fastapi",
     "uvicorn",
     "pydantic",
-    "psycopg[binary]"
+    "psycopg[binary]",
+    "pyyaml",
+    "tomlkit"
 ]

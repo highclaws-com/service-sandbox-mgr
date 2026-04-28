@@ -15,6 +15,12 @@ from fastapi import FastAPI, HTTPException
 import psycopg
 from psycopg import sql
 
+from file_config import (
+    reload_model_oauth_codex,
+    reload_model_token,
+    reload_model_hermes_yaml
+)
+
 # Database Configuration
 DB_HOST = os.environ.get("DB_HOST")
 DB_PORT = os.environ.get("DB_PORT")
@@ -668,8 +674,35 @@ def _restart_docker_service(service_name: str):
 
 
 @app.post("/api/v1/reload/models")
-def reload_models(config: dict):
-    print(f"Received reload for models: {config}")
+def reload_models(row: dict):
+    print(f"Received reload for models: {row}")
+    provider = row.get("provider")
+    model_id = row.get("model_id")
+    auth_method = row.get("auth_method", "token")
+    key_obj = row.get("key", {})
+
+    if not all([provider, model_id]):
+        raise HTTPException(status_code=400, detail="Missing provider or model_id")
+
+    try:
+        virtual_key_name = f"vk-{provider}"
+
+        if auth_method == "oauth_codex":
+            reload_model_oauth_codex(key_obj)
+        else:
+            actual_key = key_obj.get("key") if isinstance(key_obj, dict) else None
+            if not actual_key:
+                raise HTTPException(status_code=400, detail="Missing key inside key object")
+            reload_model_token(virtual_key_name, str(actual_key))
+
+        # 2. modify hermes/config.yaml
+        reload_model_hermes_yaml(model_id, virtual_key_name)
+
+    except Exception as e:
+        print(f"Failed to update config files: {e}")
+        raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
+
+    # 3. restart both the sandbox_model_proxy and sandbox_env services.
     # We restart the proxy first because sandbox_env depends on it.
     _restart_docker_service("sandbox_model_proxy")
     _restart_docker_service("sandbox_env")
