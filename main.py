@@ -641,6 +641,48 @@ def list_db_and_tables():
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _restart_docker_service(service_name: str):
+    print(f"Restarting docker service: {service_name}")
+    try:
+        cmd_find = [
+            "docker", "ps", "-q", "-a",
+            "--filter", f"label=com.docker.compose.service={service_name}"
+        ]
+        res = subprocess.run(cmd_find, capture_output=True, text=True, check=True)
+        container_ids = res.stdout.strip().split()
+
+        if not container_ids:
+            err_msg = f"No containers found for service {service_name}!"
+            print(err_msg)
+            raise HTTPException(status_code=500, detail=err_msg)
+
+        for cid in container_ids:
+            cmd_restart = ["docker", "restart", cid]
+            subprocess.run(cmd_restart, check=True)
+            print(f"Successfully restarted container {cid} ({service_name}).")
+
+    except subprocess.CalledProcessError as e:
+        err_msg = f"Failed to restart {service_name}: {e}"
+        print(err_msg)
+        raise HTTPException(status_code=500, detail=err_msg)
+
+
+@app.post("/api/v1/reload/models")
+def reload_models(config: dict):
+    print(f"Received reload for models: {config}")
+    # We restart the proxy first because sandbox_env depends on it.
+    _restart_docker_service("sandbox_model_proxy")
+    _restart_docker_service("sandbox_env")
+    return {"status": "ok"}
+
+
+@app.post("/api/v1/reload/connectors")
+def reload_connectors(config: dict):
+    print(f"Received reload for connectors: {config}")
+    _restart_docker_service("sandbox_env")
+    return {"status": "ok"}
+
+
 if __name__ == "__main__":
     assert _check_jfs_mounted()
     os.makedirs(DISKS_DIR, exist_ok=True)
