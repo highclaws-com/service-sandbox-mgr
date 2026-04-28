@@ -10,7 +10,7 @@ import json
 import urllib.request
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 
 import psycopg
 from psycopg import sql
@@ -19,7 +19,9 @@ from file_config import (
     reload_model_oauth_codex,
     reload_model_token,
     reload_hermes_yaml,
-    reload_hermes_env
+    reload_hermes_env,
+    get_configured_model_providers,
+    get_configured_connector_providers
 )
 
 # Database Configuration
@@ -710,6 +712,25 @@ def reload_models(row: dict):
     return {"status": "ok"}
 
 
+@app.delete("/api/v1/reload/models")
+def delete_models():
+    print("Received delete for models")
+    try:
+        reload_hermes_yaml()
+    except Exception as e:
+        print(f"Failed to delete model config: {e}")
+        raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
+
+    _restart_docker_service("sandbox_env")
+    return {"status": "ok"}
+
+
+@app.get("/api/v1/reload/models")
+def get_models():
+    providers = get_configured_model_providers()
+    return {"providers": providers}
+
+
 @app.post("/api/v1/reload/connectors")
 def reload_connectors(row: dict):
     print(f"Received reload for connectors: {row}")
@@ -729,6 +750,25 @@ def reload_connectors(row: dict):
     # 2. for connector reload, we will restart the sandbox_env service.
     _restart_docker_service("sandbox_env")
     return {"status": "ok"}
+
+
+@app.delete("/api/v1/reload/connectors")
+def delete_connectors(provider: str = Query(...)):
+    print(f"Received delete for connectors: provider={provider}")
+    try:
+        reload_hermes_env(provider, prefix="# ")
+    except Exception as e:
+        print(f"Failed to delete connector config: {e}")
+        raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
+
+    _restart_docker_service("sandbox_env")
+    return {"status": "ok"}
+
+
+@app.get("/api/v1/reload/connectors")
+def get_connectors():
+    providers = get_configured_connector_providers()
+    return {"providers": providers}
 
 
 if __name__ == "__main__":
