@@ -5,7 +5,7 @@ from fastapi import HTTPException
 
 
 def reload_model_oauth_codex(key_obj: dict):
-    codex_path = "/host_app/sandbox_model_proxy/codex.json"
+    codex_path = "/host_secrets/codex.json"
     with open(codex_path, "w") as f:
         json.dump(key_obj, f, indent=2)
 
