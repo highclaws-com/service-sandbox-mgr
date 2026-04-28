@@ -18,7 +18,8 @@ from psycopg import sql
 from file_config import (
     reload_model_oauth_codex,
     reload_model_token,
-    reload_model_hermes_yaml
+    reload_hermes_yaml,
+    reload_hermes_env
 )
 
 # Database Configuration
@@ -696,7 +697,7 @@ def reload_models(row: dict):
             reload_model_token(virtual_key_name, str(actual_key))
 
         # 2. modify hermes/config.yaml
-        reload_model_hermes_yaml(model_id, virtual_key_name)
+        reload_hermes_yaml(model_id, virtual_key_name)
 
     except Exception as e:
         print(f"Failed to update config files: {e}")
@@ -710,8 +711,22 @@ def reload_models(row: dict):
 
 
 @app.post("/api/v1/reload/connectors")
-def reload_connectors(config: dict):
-    print(f"Received reload for connectors: {config}")
+def reload_connectors(row: dict):
+    print(f"Received reload for connectors: {row}")
+    provider = row.get("provider")
+    token = row.get("token")
+    channel = row.get("channel", "")
+
+    if not all([provider, token]):
+        raise HTTPException(status_code=400, detail="Missing provider or token")
+
+    try:
+        reload_hermes_env(provider, token, channel)
+    except Exception as e:
+        print(f"Failed to update connector config: {e}")
+        raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
+
+    # 2. for connector reload, we will restart the sandbox_env service.
     _restart_docker_service("sandbox_env")
     return {"status": "ok"}
 

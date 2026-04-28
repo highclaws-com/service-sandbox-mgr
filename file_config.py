@@ -25,7 +25,7 @@ def reload_model_token(virtual_key_name: str, actual_key: str):
         tomlkit.dump(toml_data, f)
 
 
-def reload_model_hermes_yaml(model_id: str, virtual_key_name: str):
+def reload_hermes_yaml(model_id: str, virtual_key_name: str):
     hermes_path = "/host_app/sandbox_env_default/hermes/config.yaml"
     with open(hermes_path, "r") as f:
         yaml_data = yaml.safe_load(f)
@@ -35,3 +35,21 @@ def reload_model_hermes_yaml(model_id: str, virtual_key_name: str):
 
     with open(hermes_path, "w") as f:
         yaml.safe_dump(yaml_data, f, default_flow_style=False, sort_keys=False)
+
+
+def reload_hermes_env(provider: str, token: str, channel: str):
+    env_path = "/host_app/sandbox_env_default/hermes/env"
+    with open(env_path, "r") as f:
+        lines = f.readlines()
+
+    if provider == "discord":
+        for i, line in enumerate(lines):
+            if "DISCORD_BOT_TOKEN=" in line:
+                lines[i] = f"DISCORD_BOT_TOKEN={token}\n"
+            elif "DISCORD_HOME_CHANNEL=" in line:
+                lines[i] = f"DISCORD_HOME_CHANNEL={channel}\n"
+    else:
+        raise NotImplementedError(f"provider '{provider}' not implemented yet.")
+
+    with open(env_path, "w") as f:
+        f.writelines(lines)
