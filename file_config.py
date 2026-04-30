@@ -42,7 +42,7 @@ def reload_hermes_env(provider: str, token: str = "", channel: str = "", prefix:
     with open(env_path, "r") as f:
         lines = f.readlines()
 
-    if provider == "discord":
+    if provider == "Discord":
         for i, line in enumerate(lines):
             if "DISCORD_BOT_TOKEN=" in line:
                 lines[i] = f"{prefix}DISCORD_BOT_TOKEN={token}\n"
@@ -76,7 +76,7 @@ def get_configured_connector_providers() -> list:
             lines = f.readlines()
         for line in lines:
             if line.startswith("DISCORD_BOT_TOKEN="):
-                providers.append("discord")
+                providers.append("Discord")
                 break
     except Exception:
         pass
