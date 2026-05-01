@@ -21,7 +21,8 @@ from file_config import (
     reload_hermes_yaml,
     reload_hermes_env,
     get_configured_model_providers,
-    get_configured_connector_providers
+    get_configured_connector_providers,
+    get_model_proxy_stats
 )
 
 # Database Configuration
@@ -262,6 +263,13 @@ def get_overview():
         overview["connectors"] = {"status": "error", "detail": e.detail}
     except Exception as e:
         overview["connectors"] = {"status": "error", "detail": str(e)}
+
+    try:
+        overview["modelproxy"] = get_model_proxy_stats()
+    except HTTPException as e:
+        overview["modelproxy"] = {"status": "error", "detail": e.detail}
+    except Exception as e:
+        overview["modelproxy"] = {"status": "error", "detail": str(e)}
 
     return overview
 
@@ -743,6 +751,11 @@ def delete_models():
 def get_models():
     providers = get_configured_model_providers()
     return {"providers": providers}
+
+
+@app.get("/api/v1/modelproxy/status")
+def get_modelproxy_status():
+    return get_model_proxy_stats()
 
 
 @app.post("/api/v1/reload/connectors")

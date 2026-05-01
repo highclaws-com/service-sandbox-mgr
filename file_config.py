@@ -1,18 +1,27 @@
 import json
+import os
 import yaml
 import tomlkit
 from fastapi import HTTPException
 
+HOST_SECRETS_DIR = os.environ.get("HOST_SECRETS_DIR", "/host_secrets")
+HOST_MODEL_PROXY_DIR = os.environ.get("HOST_MODEL_PROXY_DIR", "/host_app/sandbox_model_proxy")
+HOST_ENV_DEFAULT_DIR = os.environ.get("HOST_ENV_DEFAULT_DIR", "/host_app/sandbox_env_default")
+MODEL_PROXY_STATS_FILE = os.environ.get("MODEL_PROXY_STATS_FILE", "/mnt/clawshell/stats.json")
+
+CODEX_PATH = os.path.join(HOST_SECRETS_DIR, "codex.json")
+CLAWSHELL_CONFIG_PATH = os.path.join(HOST_MODEL_PROXY_DIR, "clawshell.toml")
+HERMES_CONFIG_PATH = os.path.join(HOST_ENV_DEFAULT_DIR, "hermes/config.yaml")
+HERMES_ENV_PATH = os.path.join(HOST_ENV_DEFAULT_DIR, "hermes/env")
+
 
 def reload_model_oauth_codex(key_obj: dict):
-    codex_path = "/host_secrets/codex.json"
-    with open(codex_path, "w") as f:
+    with open(CODEX_PATH, "w") as f:
         json.dump(key_obj, f, indent=2)
 
 
 def reload_model_token(virtual_key_name: str, actual_key: str):
-    clawshell_path = "/host_app/sandbox_model_proxy/clawshell.toml"
-    with open(clawshell_path, "r") as f:
+    with open(CLAWSHELL_CONFIG_PATH, "r") as f:
         toml_data = tomlkit.load(f)
 
     # Look for the matching virtual_key in keys array
@@ -21,25 +30,23 @@ def reload_model_token(virtual_key_name: str, actual_key: str):
             key_cfg["real_key"] = actual_key
             break
 
-    with open(clawshell_path, "w") as f:
+    with open(CLAWSHELL_CONFIG_PATH, "w") as f:
         tomlkit.dump(toml_data, f)
 
 
 def reload_hermes_yaml(model_id: str = "unset", virtual_key_name: str = "unset"):
-    hermes_path = "/host_app/sandbox_env_default/hermes/config.yaml"
-    with open(hermes_path, "r") as f:
+    with open(HERMES_CONFIG_PATH, "r") as f:
         yaml_data = yaml.safe_load(f)
 
     yaml_data["model"]["default"] = model_id
     yaml_data["model"]["api_key"] = virtual_key_name
 
-    with open(hermes_path, "w") as f:
+    with open(HERMES_CONFIG_PATH, "w") as f:
         yaml.safe_dump(yaml_data, f, default_flow_style=False, sort_keys=False)
 
 
 def reload_hermes_env(provider: str, token: str = "", channel: str = "", prefix: str = ""):
-    env_path = "/host_app/sandbox_env_default/hermes/env"
-    with open(env_path, "r") as f:
+    with open(HERMES_ENV_PATH, "r") as f:
         lines = f.readlines()
 
     if provider == "Discord":
@@ -51,14 +58,13 @@ def reload_hermes_env(provider: str, token: str = "", channel: str = "", prefix:
     else:
         raise NotImplementedError(f"provider '{provider}' not implemented yet.")
 
-    with open(env_path, "w") as f:
+    with open(HERMES_ENV_PATH, "w") as f:
         f.writelines(lines)
 
 
 def get_configured_model_providers() -> list:
-    hermes_path = "/host_app/sandbox_env_default/hermes/config.yaml"
     try:
-        with open(hermes_path, "r") as f:
+        with open(HERMES_CONFIG_PATH, "r") as f:
             yaml_data = yaml.safe_load(f)
         api_key = yaml_data.get("model", {}).get("api_key", "")
         if api_key.startswith("vk-"):
@@ -69,10 +75,9 @@ def get_configured_model_providers() -> list:
 
 
 def get_configured_connector_providers() -> list:
-    env_path = "/host_app/sandbox_env_default/hermes/env"
     providers = []
     try:
-        with open(env_path, "r") as f:
+        with open(HERMES_ENV_PATH, "r") as f:
             lines = f.readlines()
         for line in lines:
             if line.startswith("DISCORD_BOT_TOKEN="):
@@ -81,3 +86,29 @@ def get_configured_connector_providers() -> list:
     except Exception:
         pass
     return providers
+
+
+def get_model_proxy_stats():
+    stats = {
+        "status": "ok",
+        "requests_total": 0,
+        "prompt_tokens_total": 0,
+        "completion_tokens_total": 0,
+        "total_tokens_used": 0,
+    }
+    if not os.path.exists(MODEL_PROXY_STATS_FILE):
+        return stats
+
+    with open(MODEL_PROXY_STATS_FILE, "r") as f:
+        data = json.load(f)
+
+    requests_total = int(data.get("requests_total", 0) or 0)
+    prompt_tokens_total = int(data.get("prompt_tokens_total", 0) or 0)
+    completion_tokens_total = int(data.get("completion_tokens_total", 0) or 0)
+    stats.update({
+        "requests_total": requests_total,
+        "prompt_tokens_total": prompt_tokens_total,
+        "completion_tokens_total": completion_tokens_total,
+        "total_tokens_used": prompt_tokens_total + completion_tokens_total,
+    })
+    return stats
