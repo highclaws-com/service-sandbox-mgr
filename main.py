@@ -20,7 +20,7 @@ from file_config import (
     reload_model_token,
     reload_hermes_yaml,
     reload_hermes_env,
-    get_configured_model_providers,
+    get_configured_models,
     get_configured_connector_providers,
     get_model_proxy_stats
 )
@@ -251,7 +251,7 @@ def get_overview():
         overview["db"] = {"status": "error", "detail": str(e)}
 
     try:
-        overview["models"] = {"providers": get_configured_model_providers()}
+        overview["models"] = {"items": get_configured_models()}
     except HTTPException as e:
         overview["models"] = {"status": "error", "detail": e.detail}
     except Exception as e:
@@ -749,8 +749,8 @@ def delete_models():
 
 @app.get("/api/v1/reload/models")
 def get_models():
-    providers = get_configured_model_providers()
-    return {"providers": providers}
+    items = get_configured_models()
+    return {"items": items}
 
 
 @app.get("/api/v1/modelproxy/status")

@@ -62,13 +62,16 @@ def reload_hermes_env(provider: str, token: str = "", channel: str = "", prefix:
         f.writelines(lines)
 
 
-def get_configured_model_providers() -> list:
+def get_configured_models() -> list:
     try:
         with open(HERMES_CONFIG_PATH, "r") as f:
             yaml_data = yaml.safe_load(f)
         api_key = yaml_data.get("model", {}).get("api_key", "")
+        model_id = yaml_data.get("model", {}).get("default", "unset")
+        model_name = model_id.split("/")[-1]
         if api_key.startswith("vk-"):
-            return [api_key[3:]] # extract provider string from key format convention!
+            provider = api_key[3:] # extract provider string from key format convention!
+            return [{"provider": provider, "model_name": model_name}]
     except Exception:
         pass
     return []
