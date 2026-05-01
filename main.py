@@ -10,7 +10,7 @@ import json
 import urllib.request
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException
 
 import psycopg
 from psycopg import sql
@@ -780,10 +780,11 @@ def reload_connectors(row: dict):
 
 
 @app.delete("/api/v1/reload/connectors")
-def delete_connectors(provider: str = Query(...)):
-    print(f"Received delete for connectors: provider={provider}")
+def delete_connectors():
+    print("Received delete for connectors")
     try:
-        reload_hermes_env(provider, prefix="# ")
+        for provider in get_configured_connector_providers():
+            reload_hermes_env(provider, prefix="# ")
     except Exception as e:
         print(f"Failed to delete connector config: {e}")
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")

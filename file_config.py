@@ -85,7 +85,6 @@ def get_configured_connector_providers() -> list:
         for line in lines:
             if line.startswith("DISCORD_BOT_TOKEN="):
                 providers.append("Discord")
-                break
     except Exception:
         pass
     return providers
