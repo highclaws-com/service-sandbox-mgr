@@ -249,6 +249,20 @@ def get_overview():
     except Exception as e:
         overview["db"] = {"status": "error", "detail": str(e)}
 
+    try:
+        overview["models"] = {"providers": get_configured_model_providers()}
+    except HTTPException as e:
+        overview["models"] = {"status": "error", "detail": e.detail}
+    except Exception as e:
+        overview["models"] = {"status": "error", "detail": str(e)}
+
+    try:
+        overview["connectors"] = {"providers": get_configured_connector_providers()}
+    except HTTPException as e:
+        overview["connectors"] = {"status": "error", "detail": e.detail}
+    except Exception as e:
+        overview["connectors"] = {"status": "error", "detail": str(e)}
+
     return overview
 
 
