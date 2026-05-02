@@ -51,7 +51,7 @@ def reload_hermes_env(provider: str, auth_method: str = "token", key: dict = {},
 
     if provider == "Discord":
         env = {
-            "DISCORD_BOT_TOKEN": key.get("token", ""),
+            "DISCORD_BOT_TOKEN": key.get("bot_token", ""),
             "DISCORD_HOME_CHANNEL": key.get("channel", ""),
         }
     elif provider == "Weixin":
