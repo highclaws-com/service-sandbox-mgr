@@ -45,18 +45,43 @@ def reload_hermes_yaml(model_id: str = "unset", virtual_key_name: str = "unset")
         yaml.safe_dump(yaml_data, f, default_flow_style=False, sort_keys=False)
 
 
-def reload_hermes_env(provider: str, token: str = "", channel: str = "", prefix: str = ""):
+def reload_hermes_env(provider: str, auth_method: str = "token", key: dict = {}, prefix: str = ""):
     with open(HERMES_ENV_PATH, "r") as f:
         lines = f.readlines()
 
     if provider == "Discord":
-        for i, line in enumerate(lines):
-            if "DISCORD_BOT_TOKEN=" in line:
-                lines[i] = f"{prefix}DISCORD_BOT_TOKEN={token}\n"
-            elif "DISCORD_HOME_CHANNEL=" in line:
-                lines[i] = f"{prefix}DISCORD_HOME_CHANNEL={channel}\n"
+        env = {
+            "DISCORD_BOT_TOKEN": key.get("token", ""),
+            "DISCORD_HOME_CHANNEL": key.get("channel", ""),
+        }
+    elif provider == "Weixin":
+        env = {
+            "WEIXIN_ACCOUNT_ID": key.get("account_id", ""),
+            "WEIXIN_TOKEN": key.get("token", ""),
+            "WEIXIN_BASE_URL": key.get("base_url", ""),
+            "WEIXIN_CDN_BASE_URL": key.get("cdn_base_url", ""),
+            "WEIXIN_DM_POLICY": key.get("dm_policy", ""),
+            "WEIXIN_ALLOW_ALL_USERS": key.get("allow_all_users", ""),
+            "WEIXIN_ALLOWED_USERS": key.get("allowed_users", ""),
+            "WEIXIN_GROUP_POLICY": key.get("group_policy", ""),
+            "WEIXIN_GROUP_ALLOWED_USERS": key.get("group_allowed_users", ""),
+            "WEIXIN_HOME_CHANNEL": key.get("home_channel", ""),
+        }
     else:
         raise NotImplementedError(f"provider '{provider}' not implemented yet.")
+
+    env_keys = set(env.keys())
+    filtered_lines = []
+    for line in lines:
+        should_remove = False
+        for env_key in env_keys:
+            if f"{env_key}=" in line:
+                should_remove = True
+                break
+        if not should_remove:
+            filtered_lines.append(line)
+    lines = filtered_lines
+    lines.extend(f"{prefix}{env_key}={value}\n" for env_key, value in env.items())
 
     with open(HERMES_ENV_PATH, "w") as f:
         f.writelines(lines)
@@ -83,8 +108,10 @@ def get_configured_connector_providers() -> list:
         with open(HERMES_ENV_PATH, "r") as f:
             lines = f.readlines()
         for line in lines:
-            if line.startswith("DISCORD_BOT_TOKEN="):
+            if line.startswith("DISCORD_") and "Discord" not in providers:
                 providers.append("Discord")
+            elif line.startswith("WEIXIN_") and "Weixin" not in providers:
+                providers.append("Weixin")
     except Exception:
         pass
     return providers

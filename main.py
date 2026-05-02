@@ -762,14 +762,14 @@ def get_modelproxy_status():
 def reload_connectors(row: dict):
     print(f"Received reload for connectors: {row}")
     provider = row.get("provider")
-    token = row.get("token")
-    channel = row.get("channel", "")
+    auth_method = row.get("auth_method", "token")
+    key = row.get("key")
 
-    if not all([provider, token]):
-        raise HTTPException(status_code=400, detail="Missing provider or token")
+    if not all([provider, key]):
+        raise HTTPException(status_code=400, detail="Missing provider or connector key")
 
     try:
-        reload_hermes_env(provider, token, channel)
+        reload_hermes_env(provider, auth_method, key)
     except Exception as e:
         print(f"Failed to update connector config: {e}")
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
