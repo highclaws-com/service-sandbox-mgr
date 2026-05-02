@@ -699,8 +699,12 @@ def _restart_docker_service(service_name: str):
 
 
 @app.post("/api/v1/reload/models")
-def reload_models(row: dict):
-    print(f"Received reload for models: {row}")
+def reload_models(rows: list[dict]):
+    print(f"Received reload for models: {len(rows)} items")
+    if not rows:
+        raise HTTPException(status_code=400, detail="Missing model payload")
+
+    row = rows[0]
     provider = row.get("provider")
     model_id = row.get("model_id")
     auth_method = row.get("auth_method", "token")
@@ -759,17 +763,19 @@ def get_modelproxy_status():
 
 
 @app.post("/api/v1/reload/connectors")
-def reload_connectors(row: dict):
-    print(f"Received reload for connectors: {row}")
-    provider = row.get("provider")
-    auth_method = row.get("auth_method", "token")
-    key = row.get("key")
-
-    if not all([provider, key]):
-        raise HTTPException(status_code=400, detail="Missing provider or connector key")
+def reload_connectors(rows: list[dict]):
+    print(f"Received reload for connectors: {len(rows)} items")
 
     try:
-        reload_hermes_env(provider, auth_method, key)
+        for row in rows:
+            provider = row.get("provider")
+            auth_method = row.get("auth_method", "token")
+            key = row.get("key")
+
+            if not all([provider, key]):
+                raise HTTPException(status_code=400, detail="Missing provider or connector key in one of the rows")
+
+            reload_hermes_env(provider, auth_method, key)
     except Exception as e:
         print(f"Failed to update connector config: {e}")
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
