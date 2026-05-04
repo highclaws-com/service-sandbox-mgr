@@ -40,7 +40,6 @@ def get_model_proxy_stats():
         "requests_total": 0,
         "prompt_tokens_total": 0,
         "completion_tokens_total": 0,
-        "total_tokens_used": 0,
     }
     if not os.path.exists(MODEL_PROXY_STATS_FILE):
         return stats
