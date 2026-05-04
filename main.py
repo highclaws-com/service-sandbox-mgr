@@ -10,7 +10,7 @@ import json
 import urllib.request
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 
 import psycopg
 from psycopg import sql
@@ -744,7 +744,7 @@ def reload_models(rows: list[dict]):
 
 
 @app.delete("/api/v1/reload/models")
-def delete_models():
+def delete_models(restart: bool = Query(default=True)):
     print("Received delete for models")
     try:
         reload_hermes_yaml()
@@ -752,7 +752,8 @@ def delete_models():
         print(f"Failed to delete model config: {e}")
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
 
-    _restart_docker_service("sandbox_env")
+    if restart:
+        _restart_docker_service("sandbox_env")
     return {"status": "ok"}
 
 
@@ -785,13 +786,12 @@ def reload_connectors(rows: list[dict]):
         print(f"Failed to update connector config: {e}")
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
 
-    # 2. for connector reload, we will restart the sandbox_env service.
     _restart_docker_service("sandbox_env")
     return {"status": "ok"}
 
 
 @app.delete("/api/v1/reload/connectors")
-def delete_connectors():
+def delete_connectors(restart: bool = Query(default=True)):
     print("Received delete for connectors")
     try:
         for provider in get_configured_connector_providers():
@@ -800,7 +800,8 @@ def delete_connectors():
         print(f"Failed to delete connector config: {e}")
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
 
-    _restart_docker_service("sandbox_env")
+    if restart:
+        _restart_docker_service("sandbox_env")
     return {"status": "ok"}
 
 
