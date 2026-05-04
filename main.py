@@ -8,6 +8,7 @@ import threading
 import time
 import json
 import urllib.request
+import urllib.error
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Query
@@ -805,6 +806,49 @@ def delete_connectors(restart: bool = Query(default=True)):
     return {"status": "ok"}
 
 
+def reload_provision_loopback():
+    jwt = os.environ.get("SANDBOX_JWT")
+    jwt_cookie_name = os.environ.get("JWT_COOKIE_NAME")
+    provision_id = os.environ.get("SANDBOX_PROVISION_ID")
+    rids_raw = os.environ.get("SANDBOX_INIT_MODEL_RIDS")
+    api_prefix = os.environ.get("SANDBOX_PROVISION_API_CALLBK_PREFIX")
+
+    if not jwt or not api_prefix or not provision_id:
+        missing = []
+        if not jwt:
+            missing.append("SANDBOX_JWT")
+        if not api_prefix:
+            missing.append("SANDBOX_PROVISION_API_CALLBK_PREFIX")
+        if not provision_id:
+            missing.append("SANDBOX_PROVISION_ID")
+        print(f"Provision callback skipped! missing env vars: {', '.join(missing)}")
+        return
+
+    try:
+        rids = json.loads(rids_raw) if rids_raw else []
+    except (json.JSONDecodeError, TypeError):
+        rids = []
+    if not rids:
+        print("No initial model rids, skipping provision callback.")
+        return
+
+    rids_qs = "&".join(f"rids={r}" for r in rids)
+    url = f"{api_prefix}/api/v1/sandbox/reload/{provision_id}?table=Models&{rids_qs}"
+    req = urllib.request.Request(url, method="POST")
+    req.add_header("Cookie", f"{jwt_cookie_name}={jwt}")
+
+    for i in range(16):
+        try:
+            with urllib.request.urlopen(req) as response:
+                print(f"Callback successful: {response.status}")
+                return
+        except urllib.error.HTTPError as e:
+            print(f"Callback HTTP error: {e.code}")
+        except urllib.error.URLError as e:
+            print(f"Callback URL error: {e.reason}")
+        time.sleep(10)
+
+
 if __name__ == "__main__":
     assert _check_jfs_mounted()
     os.makedirs(DISKS_DIR, exist_ok=True)
@@ -813,4 +857,5 @@ if __name__ == "__main__":
     if not os.path.exists(os.path.join(DISKS_DIR, INIT_DISK_NAME)):
         create_disk(INIT_DISK_NAME)
 
+    threading.Thread(target=reload_provision_loopback, daemon=True).start()
     uvicorn.run("main:app", host="0.0.0.0", port=8000)
