@@ -34,6 +34,42 @@ def reload_model_token(virtual_key_name: str, actual_key: str):
         tomlkit.dump(toml_data, f)
 
 
+def get_model_proxy_stats():
+    stats = {
+        "status": "ok",
+        "requests_total": 0,
+        "prompt_tokens_total": 0,
+        "completion_tokens_total": 0,
+        "total_tokens_used": 0,
+    }
+    if not os.path.exists(MODEL_PROXY_STATS_FILE):
+        return stats
+
+    with open(MODEL_PROXY_STATS_FILE, "r") as f:
+        data = json.load(f)
+
+    requests_total = int(data.get("requests_total", 0) or 0)
+    prompt_tokens_total = int(data.get("prompt_tokens_total", 0) or 0)
+    completion_tokens_total = int(data.get("completion_tokens_total", 0) or 0)
+    stats.update({
+        "requests_total": requests_total,
+        "prompt_tokens_total": prompt_tokens_total,
+        "completion_tokens_total": completion_tokens_total,
+        "total_tokens_used": prompt_tokens_total + completion_tokens_total,
+    })
+    return stats
+
+
+def reset_model_proxy_stats():
+    empty_stats = {
+        "requests_total": 0,
+        "prompt_tokens_total": 0,
+        "completion_tokens_total": 0,
+    }
+    with open(MODEL_PROXY_STATS_FILE, "w") as f:
+        json.dump(empty_stats, f, indent=2)
+
+
 def reload_hermes_yaml(model_id: str = "unset", virtual_key_name: str = "unset"):
     with open(HERMES_CONFIG_PATH, "r") as f:
         yaml_data = yaml.safe_load(f)
@@ -115,29 +151,3 @@ def get_configured_connector_providers() -> list:
     except Exception:
         pass
     return providers
-
-
-def get_model_proxy_stats():
-    stats = {
-        "status": "ok",
-        "requests_total": 0,
-        "prompt_tokens_total": 0,
-        "completion_tokens_total": 0,
-        "total_tokens_used": 0,
-    }
-    if not os.path.exists(MODEL_PROXY_STATS_FILE):
-        return stats
-
-    with open(MODEL_PROXY_STATS_FILE, "r") as f:
-        data = json.load(f)
-
-    requests_total = int(data.get("requests_total", 0) or 0)
-    prompt_tokens_total = int(data.get("prompt_tokens_total", 0) or 0)
-    completion_tokens_total = int(data.get("completion_tokens_total", 0) or 0)
-    stats.update({
-        "requests_total": requests_total,
-        "prompt_tokens_total": prompt_tokens_total,
-        "completion_tokens_total": completion_tokens_total,
-        "total_tokens_used": prompt_tokens_total + completion_tokens_total,
-    })
-    return stats

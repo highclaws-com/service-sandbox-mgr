@@ -698,6 +698,12 @@ def _restart_docker_service(service_name: str):
         raise HTTPException(status_code=500, detail=err_msg)
 
 
+@app.get("/api/v1/reload/models")
+def get_models():
+    items = get_configured_models()
+    return {"items": items}
+
+
 @app.post("/api/v1/reload/models")
 def reload_models(rows: list[dict]):
     print(f"Received reload for models: {len(rows)} items")
@@ -724,14 +730,13 @@ def reload_models(rows: list[dict]):
                 raise HTTPException(status_code=400, detail="Missing key inside key object")
             reload_model_token(virtual_key_name, str(actual_key))
 
-        # 2. modify hermes/config.yaml
         reload_hermes_yaml(model_id, virtual_key_name)
+        reset_model_proxy_stats()
 
     except Exception as e:
         print(f"Failed to update config files: {e}")
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
 
-    # 3. restart both the sandbox_model_proxy and sandbox_env services.
     # We restart the proxy first because sandbox_env depends on it.
     _restart_docker_service("sandbox_model_proxy")
     _restart_docker_service("sandbox_env")
@@ -751,15 +756,15 @@ def delete_models():
     return {"status": "ok"}
 
 
-@app.get("/api/v1/reload/models")
-def get_models():
-    items = get_configured_models()
-    return {"items": items}
-
-
 @app.get("/api/v1/modelproxy/status")
 def get_modelproxy_status():
     return get_model_proxy_stats()
+
+
+@app.get("/api/v1/reload/connectors")
+def get_connectors():
+    providers = get_configured_connector_providers()
+    return {"providers": providers}
 
 
 @app.post("/api/v1/reload/connectors")
@@ -797,12 +802,6 @@ def delete_connectors():
 
     _restart_docker_service("sandbox_env")
     return {"status": "ok"}
-
-
-@app.get("/api/v1/reload/connectors")
-def get_connectors():
-    providers = get_configured_connector_providers()
-    return {"providers": providers}
 
 
 if __name__ == "__main__":
