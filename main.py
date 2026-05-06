@@ -23,7 +23,8 @@ from file_config import (
     reload_hermes_env,
     get_configured_models,
     get_configured_connector_providers,
-    get_model_proxy_stats
+    get_model_proxy_stats,
+    reset_model_proxy_stats
 )
 
 # Database Configuration
