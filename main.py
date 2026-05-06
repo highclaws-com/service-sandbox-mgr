@@ -89,6 +89,8 @@ disk_access_lock = threading.Lock()
 shutdown_event = threading.Event()
 longrun_process = None
 
+models_initialization_status = "skipped"
+
 
 def monitor_disk_usage():
     while not shutdown_event.is_set():
@@ -253,7 +255,7 @@ def get_overview():
         overview["db"] = {"status": "error", "detail": str(e)}
 
     try:
-        overview["models"] = {"items": get_configured_models()}
+        overview["models"] = {"status": models_initialization_status, "items": get_configured_models()}
     except HTTPException as e:
         overview["models"] = {"status": "error", "detail": e.detail}
     except Exception as e:
@@ -708,6 +710,7 @@ def get_models():
 
 @app.post("/api/v1/reload/models")
 def reload_models(rows: list[dict]):
+    global models_initialization_status
     print(f"Received reload for models: {len(rows)} items")
     if not rows:
         raise HTTPException(status_code=400, detail="Missing model payload")
@@ -742,6 +745,8 @@ def reload_models(rows: list[dict]):
     # We restart the proxy first because sandbox_env depends on it.
     _restart_docker_service("sandbox_model_proxy")
     _restart_docker_service("sandbox_env")
+
+    models_initialization_status = "loaded"
     return {"status": "ok"}
 
 
@@ -808,6 +813,7 @@ def delete_connectors(restart: bool = Query(default=True)):
 
 
 def reload_provision_loopback():
+    global models_initialization_status
     jwt = os.environ.get("SANDBOX_JWT")
     jwt_cookie_name = os.environ.get("JWT_COOKIE_NAME")
     provision_id = os.environ.get("SANDBOX_PROVISION_ID")
@@ -833,6 +839,7 @@ def reload_provision_loopback():
         print("No initial model rids, skipping provision callback.")
         return
 
+    models_initialization_status = "reloading"
     rids_qs = "&".join(f"rids={r}" for r in rids)
     url = f"{api_prefix}/api/v1/sandbox/reload/{provision_id}?table=Models&{rids_qs}"
 
@@ -842,7 +849,7 @@ def reload_provision_loopback():
     req.add_header("User-Agent", "curl/8.2.1")
     req.add_header("Accept", "application/json")
 
-    for i in range(16):
+    for i in range(30):
         try:
             with urllib.request.urlopen(req) as response:
                 print(f"Callback successful: {response.status}")
@@ -852,6 +859,9 @@ def reload_provision_loopback():
         except urllib.error.URLError as e:
             print(f"Callback URL error: {e.reason}")
         time.sleep(10)
+
+    print("Provision callback failed after too many retries.")
+    models_initialization_status = "reload_error"
 
 
 if __name__ == "__main__":
@@ -863,4 +873,10 @@ if __name__ == "__main__":
         create_disk(INIT_DISK_NAME)
 
     threading.Thread(target=reload_provision_loopback, daemon=True).start()
+
+    # Delay uvicorn to let the background thread set models_initialization_status.
+    # If the UI polls /overview too early and gets the default "skipped" state,
+    # it will prematurely stop polling and fail to show the requested AI model.
+    time.sleep(1)
+
     uvicorn.run("main:app", host="0.0.0.0", port=8000)
