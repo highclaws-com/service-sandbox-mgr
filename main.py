@@ -835,8 +835,12 @@ def reload_provision_loopback():
 
     rids_qs = "&".join(f"rids={r}" for r in rids)
     url = f"{api_prefix}/api/v1/sandbox/reload/{provision_id}?table=Models&{rids_qs}"
+
     req = urllib.request.Request(url, method="POST")
     req.add_header("Cookie", f"{jwt_cookie_name}={jwt}")
+    # Spoof the curl User-Agent to keep your Cloudflare stats categorized correctly
+    req.add_header("User-Agent", "curl/8.2.1")
+    req.add_header("Accept", "application/json")
 
     for i in range(16):
         try:
