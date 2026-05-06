@@ -676,8 +676,9 @@ def list_db_and_tables():
         raise HTTPException(status_code=500, detail=str(e))
 
 
-def _restart_docker_service(service_name: str):
-    print(f"Restarting docker service: {service_name}")
+def _restart_docker_service(service_name: str, stop_only: bool = False, start_only: bool = False):
+    action = "stop" if stop_only else ("start" if start_only else "restart")
+    print(f"{action.capitalize()}ing docker service: {service_name}")
     try:
         cmd_find = [
             "docker", "ps", "-q", "-a",
@@ -692,12 +693,12 @@ def _restart_docker_service(service_name: str):
             raise HTTPException(status_code=500, detail=err_msg)
 
         for cid in container_ids:
-            cmd_restart = ["docker", "restart", cid]
-            subprocess.run(cmd_restart, check=True)
-            print(f"Successfully restarted container {cid} ({service_name}).")
+            cmd = ["docker", action, cid]
+            subprocess.run(cmd, check=True)
+            print(f"Successfully {action}ed container {cid} ({service_name}).")
 
     except subprocess.CalledProcessError as e:
-        err_msg = f"Failed to restart {service_name}: {e}"
+        err_msg = f"Failed to {action} {service_name}: {e}"
         print(err_msg)
         raise HTTPException(status_code=500, detail=err_msg)
 
@@ -736,14 +737,16 @@ def reload_models(rows: list[dict]):
             reload_model_token(virtual_key_name, str(actual_key))
 
         reload_hermes_yaml(model_id, virtual_key_name)
-        reset_model_proxy_stats()
 
     except Exception as e:
         print(f"Failed to update config files: {e}")
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
 
-    # We restart the proxy first because sandbox_env depends on it.
-    _restart_docker_service("sandbox_model_proxy")
+    # Stop proxy first so its in-memory stats are flushed and gone,
+    # then write zeros to disk, then start proxy with clean counters.
+    _restart_docker_service("sandbox_model_proxy", stop_only=True)
+    reset_model_proxy_stats()
+    _restart_docker_service("sandbox_model_proxy", start_only=True)
     _restart_docker_service("sandbox_env")
 
     models_initialization_status = "loaded"
