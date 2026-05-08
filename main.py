@@ -7,6 +7,7 @@ import secrets
 import threading
 import time
 import json
+import base64
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone
@@ -815,7 +816,31 @@ def delete_connectors(restart: bool = Query(default=True)):
     return {"status": "ok"}
 
 
-def reload_provision_loopback(rids):
+def local_api_ready():
+    local_url = "http://127.0.0.1:8000/api/v1/ready"
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen(local_url) as response:
+                if response.status == 200:
+                    return True
+        except Exception:
+            pass
+        time.sleep(1)
+    return False
+
+
+def decode_jwt_uid(token):
+    try:
+        payload_segment = token.split(".")[1]
+        payload_segment += "=" * (-len(payload_segment) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(payload_segment))
+        return int(payload["uid"])
+    except Exception as e:
+        print(f"Failed to decode JWT uid: {e}")
+        return None
+
+
+def ready_loopback(rids):
     global models_initialization_status
     if not local_api_ready():
         print("Local API did not become ready before provision callback.")
@@ -839,12 +864,16 @@ def reload_provision_loopback(rids):
         models_initialization_status = "loopback_error"
         return
 
-    if not rids:
-        print("No initial model rids, skipping provision callback.")
+    uid = decode_jwt_uid(jwt)
+    if uid is None:
+        models_initialization_status = "loopback_error"
         return
 
-    rids_qs = "&".join(f"rids={r}" for r in rids)
-    url = f"{api_prefix}/api/v1/sandbox/reload/{provision_id}?table=Models&{rids_qs}"
+    if uid == 1:
+        url = f"{api_prefix}/api/v1/sandbox/rename/{provision_id}/__prebuilt__"
+    else:
+        rids_qs = "&".join(f"rids={r}" for r in rids)
+        url = f"{api_prefix}/api/v1/sandbox/reload/{provision_id}?table=Models&{rids_qs}"
 
     req = urllib.request.Request(url, method="POST")
     req.add_header("Cookie", f"{jwt_cookie_name}={jwt}")
@@ -876,19 +905,6 @@ def get_initial_model_rids() -> list:
     return rids if isinstance(rids, list) else []
 
 
-def local_api_ready():
-    local_url = "http://127.0.0.1:8000/api/v1/ready"
-    for _ in range(30):
-        try:
-            with urllib.request.urlopen(local_url) as response:
-                if response.status == 200:
-                    return True
-        except Exception:
-            pass
-        time.sleep(1)
-    return False
-
-
 if __name__ == "__main__":
     assert _check_jfs_mounted()
     os.makedirs(DISKS_DIR, exist_ok=True)
@@ -902,11 +918,10 @@ if __name__ == "__main__":
     # the provision service to call back into /api/v1/reload/models.
     initial_model_rids = get_initial_model_rids()
     models_initialization_status = "reloading" if initial_model_rids else "skipped"
-    if initial_model_rids:
-        threading.Thread(
-            target=reload_provision_loopback,
-            args=(initial_model_rids,),
-            daemon=True
-        ).start()
+    threading.Thread(
+        target=ready_loopback,
+        args=(initial_model_rids,),
+        daemon=True
+    ).start()
 
     uvicorn.run(app, host="0.0.0.0", port=8000)
