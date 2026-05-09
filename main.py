@@ -7,6 +7,7 @@ import secrets
 import threading
 import time
 import json
+import base64
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone
@@ -816,12 +817,40 @@ def delete_connectors(restart: bool = Query(default=True)):
     return {"status": "ok"}
 
 
-def reload_provision_loopback():
+def local_api_ready():
+    local_url = "http://127.0.0.1:8000/api/v1/ready"
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen(local_url) as response:
+                if response.status == 200:
+                    return True
+        except Exception:
+            pass
+        time.sleep(1)
+    return False
+
+
+def decode_jwt_uid(token):
+    try:
+        payload_segment = token.split(".")[1]
+        payload_segment += "=" * (-len(payload_segment) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(payload_segment))
+        return int(payload["uid"])
+    except Exception as e:
+        print(f"Failed to decode JWT uid: {e}")
+        return None
+
+
+def ready_loopback(rids):
     global models_initialization_status
+    if not local_api_ready():
+        print("Local API did not become ready before provision callback.")
+        models_initialization_status = "loopback_error"
+        return
+
     jwt = os.environ.get("SANDBOX_JWT")
     jwt_cookie_name = os.environ.get("JWT_COOKIE_NAME")
     provision_id = os.environ.get("SANDBOX_PROVISION_ID")
-    rids_raw = os.environ.get("SANDBOX_INIT_MODEL_RIDS")
     api_prefix = os.environ.get("SANDBOX_PROVISION_API_CALLBK_PREFIX")
 
     if not jwt or not api_prefix or not provision_id:
@@ -833,19 +862,19 @@ def reload_provision_loopback():
         if not provision_id:
             missing.append("SANDBOX_PROVISION_ID")
         print(f"Provision callback skipped! missing env vars: {', '.join(missing)}")
+        models_initialization_status = "loopback_error"
         return
 
-    try:
-        rids = json.loads(rids_raw) if rids_raw else []
-    except (json.JSONDecodeError, TypeError):
-        rids = []
-    if not rids:
-        print("No initial model rids, skipping provision callback.")
+    uid = decode_jwt_uid(jwt)
+    if uid is None:
+        models_initialization_status = "loopback_error"
         return
 
-    models_initialization_status = "reloading"
-    rids_qs = "&".join(f"rids={r}" for r in rids)
-    url = f"{api_prefix}/api/v1/sandbox/reload/{provision_id}?table=Models&{rids_qs}"
+    if uid == 1:
+        url = f"{api_prefix}/api/v1/sandbox/rename/{provision_id}/__prebuilt__"
+    else:
+        rids_qs = "&".join(f"rids={r}" for r in rids)
+        url = f"{api_prefix}/api/v1/sandbox/reload/{provision_id}?table=Models&{rids_qs}"
 
     req = urllib.request.Request(url, method="POST")
     req.add_header("Cookie", f"{jwt_cookie_name}={jwt}")
@@ -865,7 +894,16 @@ def reload_provision_loopback():
         time.sleep(10)
 
     print("Provision callback failed after too many retries.")
-    models_initialization_status = "reload_error"
+    models_initialization_status = "loopback_error"
+
+
+def get_initial_model_rids() -> list:
+    rids_raw = os.environ.get("SANDBOX_INIT_MODEL_RIDS")
+    try:
+        rids = json.loads(rids_raw) if rids_raw else []
+    except (json.JSONDecodeError, TypeError):
+        rids = []
+    return rids if isinstance(rids, list) else []
 
 
 if __name__ == "__main__":
@@ -876,11 +914,15 @@ if __name__ == "__main__":
     if not os.path.exists(os.path.join(DISKS_DIR, INIT_DISK_NAME)):
         create_disk(INIT_DISK_NAME)
 
-    threading.Thread(target=reload_provision_loopback, daemon=True).start()
+    # Decide the initial model status before serving /overview, but defer the
+    # remote callback until the local API is reachable; that callback can cause
+    # the provision service to call back into /api/v1/reload/models.
+    initial_model_rids = get_initial_model_rids()
+    models_initialization_status = "reloading" if initial_model_rids else "skipped"
+    threading.Thread(
+        target=ready_loopback,
+        args=(initial_model_rids,),
+        daemon=True
+    ).start()
 
-    # Delay uvicorn to let the background thread set models_initialization_status.
-    # If the UI polls /overview too early and gets the default "skipped" state,
-    # it will prematurely stop polling and fail to show the requested AI model.
-    time.sleep(1)
-
-    uvicorn.run("main:app", host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="0.0.0.0", port=8000)
