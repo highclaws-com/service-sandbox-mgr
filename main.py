@@ -87,58 +87,90 @@ usage_bytes = {}
 usage_lock = threading.Lock()
 disk_accesses = {}
 disk_access_lock = threading.Lock()
+last_usage_refresh_complete_timestamps = {}
+last_usage_refresh_lock = threading.Lock()
 shutdown_event = threading.Event()
 longrun_process = None
 
 models_initialization_status = "skipped"
 
+JFS_INFO_TIMEOUT_SECONDS = 10
+USAGE_REFRESH_POLL_SECONDS = 2
+USAGE_REFRESH_TIMESTAMP_EPSILON = 2
+
+
+def get_disk_usage(disk):
+    disk_path = os.path.join(DISKS_DIR, disk)
+    try:
+        inode = str(os.stat(disk_path).st_ino)
+    except OSError:
+        return None
+
+    cmd = [
+        "docker",
+        "exec",
+        "-w",
+        JFS_MNT,
+        JFS_MOUNT_CONTAINER,
+        "juicefs",
+        "info",
+        "--recursive",
+        "--inode",
+        inode,
+    ]
+    try:
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=JFS_INFO_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return None
+
+    if res.returncode == 0:
+        match = re.search(r"size:\s+.*?\(\s*(\d+)\s+Bytes\)", res.stdout)
+        if match:
+            return int(match.group(1))
+
+    return None
+
 
 def monitor_disk_usage():
     while not shutdown_event.is_set():
         try:
-            if not os.path.exists(DISKS_DIR):
-                time.sleep(2)
-                continue
+            with disk_access_lock:
+                accesses = dict(disk_accesses)
 
-            disks = []
-            try:
-                with os.scandir(DISKS_DIR) as it:
-                    for entry in it:
-                        if entry.is_dir() and is_valid_disk_name(entry.name):
-                            disks.append((entry.name, str(entry.inode())))
-            except OSError:
-                pass
-
-            for disk, inode in disks:
+            for disk, accessed_at in accesses.items():
                 if shutdown_event.is_set():
                     break
-                cmd = [
-                    "docker",
-                    "exec",
-                    "-w",
-                    JFS_MNT,
-                    JFS_MOUNT_CONTAINER,
-                    "juicefs",
-                    "info",
-                    "--recursive",
-                    "--inode",
-                    inode,
-                ]
-                res = subprocess.run(cmd, capture_output=True, text=True)
-                if res.returncode == 0:
-                    match = re.search(r"size:\s+.*?\(\s*(\d+)\s+Bytes\)", res.stdout)
-                    if match:
-                        usage_bytes_val = int(match.group(1))
-                        with usage_lock:
-                            usage_bytes[disk] = usage_bytes_val
 
-            for _ in range(15):
+                try:
+                    accessed_ts = datetime.fromisoformat(accessed_at).timestamp()
+                except ValueError:
+                    continue
+
+                with last_usage_refresh_lock:
+                    last_complete_ts = last_usage_refresh_complete_timestamps.get(disk, 0)
+                    if accessed_ts <= last_complete_ts + USAGE_REFRESH_TIMESTAMP_EPSILON:
+                        continue
+
+                # This JuiceFS metadata scan can itself emit accesslog events;
+                # record completion below so those events do not self-trigger forever.
+                if (usage_bytes_val := get_disk_usage(disk)) is not None:
+                    with usage_lock:
+                        usage_bytes[disk] = usage_bytes_val
+                with last_usage_refresh_lock:
+                    last_usage_refresh_complete_timestamps[disk] = time.time()
+
+            for _ in range(USAGE_REFRESH_POLL_SECONDS):
                 if shutdown_event.is_set():
                     break
                 time.sleep(1)
 
         except Exception:
-            time.sleep(2)
+            time.sleep(1)
 
 
 def monitor_disk_activity():
