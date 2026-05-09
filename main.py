@@ -119,7 +119,8 @@ def monitor_disk_usage():
                     JFS_MOUNT_CONTAINER,
                     "juicefs",
                     "info",
-                    "-i",
+                    "--recursive",
+                    "--inode",
                     inode,
                 ]
                 res = subprocess.run(cmd, capture_output=True, text=True)
