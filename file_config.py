@@ -87,7 +87,9 @@ def reload_hermes_env(provider: str, auth_method: str = "token", key: dict = {},
     if provider == "Discord":
         env = {
             "DISCORD_BOT_TOKEN": key.get("bot_token", ""),
+            "DISCORD_ALLOWED_USERS": key.get("allowed_users", ""),
             "DISCORD_HOME_CHANNEL": key.get("home_channel", ""),
+            "DISCORD_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Home",
         }
     elif provider == "Telegram":
         allowed_users = key.get("allowed_users", "")
@@ -95,7 +97,7 @@ def reload_hermes_env(provider: str, auth_method: str = "token", key: dict = {},
             "TELEGRAM_BOT_TOKEN": key.get("bot_token", ""),
             "TELEGRAM_ALLOWED_USERS": allowed_users,
             "TELEGRAM_HOME_CHANNEL": key.get("home_channel", "") or allowed_users,
-            "TELEGRAM_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Bot Notification",
+            "TELEGRAM_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Home",
         }
     elif provider == "Slack":
         env = {
@@ -103,7 +105,7 @@ def reload_hermes_env(provider: str, auth_method: str = "token", key: dict = {},
             "SLACK_APP_TOKEN": key.get("app_token", ""),
             "SLACK_ALLOWED_USERS": key.get("allowed_users", ""),
             "SLACK_HOME_CHANNEL": key.get("home_channel", ""),
-            "SLACK_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Bot Notification",
+            "SLACK_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Home",
         }
     elif provider == "Weixin":
         env = {
