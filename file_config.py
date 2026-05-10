@@ -87,15 +87,23 @@ def reload_hermes_env(provider: str, auth_method: str = "token", key: dict = {},
     if provider == "Discord":
         env = {
             "DISCORD_BOT_TOKEN": key.get("bot_token", ""),
-            "DISCORD_HOME_CHANNEL": key.get("channel", ""),
+            "DISCORD_HOME_CHANNEL": key.get("home_channel", ""),
         }
     elif provider == "Telegram":
         allowed_users = key.get("allowed_users", "")
         env = {
             "TELEGRAM_BOT_TOKEN": key.get("bot_token", ""),
             "TELEGRAM_ALLOWED_USERS": allowed_users,
-            "TELEGRAM_HOME_CHANNEL": key.get("home_channel", allowed_users),
-            "TELEGRAM_HOME_CHANNEL_NAME": key.get("home_channel_name", '"Home Channel"'),
+            "TELEGRAM_HOME_CHANNEL": key.get("home_channel", "") or allowed_users,
+            "TELEGRAM_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Bot Notification",
+        }
+    elif provider == "Slack":
+        env = {
+            "SLACK_BOT_TOKEN": key.get("bot_token", ""),
+            "SLACK_APP_TOKEN": key.get("app_token", ""),
+            "SLACK_ALLOWED_USERS": key.get("allowed_users", ""),
+            "SLACK_HOME_CHANNEL": key.get("home_channel", ""),
+            "SLACK_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Bot Notification",
         }
     elif provider == "Weixin":
         env = {
@@ -155,6 +163,8 @@ def get_configured_connector_providers() -> list:
                 providers.append("Discord")
             elif line.startswith("TELEGRAM_"):
                 providers.append("Telegram")
+            elif line.startswith("SLACK_"):
+                providers.append("Slack")
             elif line.startswith("WEIXIN_"):
                 providers.append("Weixin")
     except Exception:
