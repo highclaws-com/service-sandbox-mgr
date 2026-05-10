@@ -89,6 +89,14 @@ def reload_hermes_env(provider: str, auth_method: str = "token", key: dict = {},
             "DISCORD_BOT_TOKEN": key.get("bot_token", ""),
             "DISCORD_HOME_CHANNEL": key.get("channel", ""),
         }
+    elif provider == "Telegram":
+        allowed_users = key.get("allowed_users", "")
+        env = {
+            "TELEGRAM_BOT_TOKEN": key.get("bot_token", ""),
+            "TELEGRAM_ALLOWED_USERS": allowed_users,
+            "TELEGRAM_HOME_CHANNEL": key.get("home_channel", allowed_users),
+            "TELEGRAM_HOME_CHANNEL_NAME": key.get("home_channel_name", '"Home Channel"'),
+        }
     elif provider == "Weixin":
         env = {
             "WEIXIN_ACCOUNT_ID": key.get("account_id", ""),
@@ -143,10 +151,12 @@ def get_configured_connector_providers() -> list:
         with open(HERMES_ENV_PATH, "r") as f:
             lines = f.readlines()
         for line in lines:
-            if line.startswith("DISCORD_") and "Discord" not in providers:
+            if line.startswith("DISCORD_"):
                 providers.append("Discord")
-            elif line.startswith("WEIXIN_") and "Weixin" not in providers:
+            elif line.startswith("TELEGRAM_"):
+                providers.append("Telegram")
+            elif line.startswith("WEIXIN_"):
                 providers.append("Weixin")
     except Exception:
         pass
-    return providers
+    return list(set(providers))
