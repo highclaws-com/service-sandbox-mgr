@@ -355,13 +355,21 @@ def create_disk(name: str):
         raise HTTPException(status_code=400, detail="Invalid disk name.")
 
     full_path = os.path.join(DISKS_DIR, name)
+    birth_marker = os.path.join(BIRTH_DIR, name)
     if os.path.exists(full_path):
+        # touch the disk (for updating timestamp of the pre-built disk)
+        try:
+            open(birth_marker, "a").close()
+            os.utime(birth_marker)
+            os.utime(full_path)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
         raise HTTPException(status_code=409, detail="Disk exists")
 
     try:
-        os.makedirs(full_path)
-        birth_marker = os.path.join(BIRTH_DIR, name)
         open(birth_marker, "a").close()
+        os.makedirs(full_path)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -470,7 +478,7 @@ def get_rsync_token():
 
 
 @app.post("/api/v1/rsync/token")
-def generate_rsync_token():
+def rotate_rsync_token():
     new_token = secrets.token_hex(16)
     try:
         with open(RSYNC_SECRETS_FILE, "r") as f:
