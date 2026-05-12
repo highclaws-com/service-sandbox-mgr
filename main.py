@@ -12,7 +12,7 @@ import urllib.request
 import urllib.error
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Body, FastAPI, HTTPException, Query
 
 import psycopg
 from psycopg import sql
@@ -25,7 +25,9 @@ from file_config import (
     get_configured_models,
     get_configured_connector_providers,
     get_model_proxy_stats,
-    reset_model_proxy_stats
+    reset_model_proxy_stats,
+    get_hermes_persona_prompt,
+    update_hermes_persona_prompt
 )
 
 # Database Configuration
@@ -855,6 +857,29 @@ def delete_connectors(restart: bool = Query(default=True)):
     if restart:
         _restart_docker_service("sandbox_env")
     return {"status": "ok"}
+
+
+@app.get("/api/v1/prompt/persona")
+def get_persona_prompt():
+    try:
+        return get_hermes_persona_prompt()
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Persona prompt file not found")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to read persona prompt: {e}")
+
+
+@app.put("/api/v1/prompt/persona")
+def update_persona_prompt(payload: dict = Body(...)):
+    try:
+        result = update_hermes_persona_prompt(str(payload.get("prompt", "")))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to update persona prompt: {e}")
+
+    _restart_docker_service("sandbox_env")
+    return {"status": "ok", **result}
 
 
 def local_api_ready():

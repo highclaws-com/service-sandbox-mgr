@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import yaml
 import tomlkit
 from fastapi import HTTPException
@@ -13,6 +14,46 @@ CODEX_PATH = os.path.join(HOST_SECRETS_DIR, "codex.json")
 CLAWSHELL_CONFIG_PATH = os.path.join(HOST_MODEL_PROXY_DIR, "clawshell.toml")
 HERMES_CONFIG_PATH = os.path.join(HOST_ENV_DEFAULT_DIR, "hermes/config.yaml")
 HERMES_ENV_PATH = os.path.join(HOST_ENV_DEFAULT_DIR, "hermes/env")
+HERMES_SOUL_PATH = os.path.join(HOST_ENV_DEFAULT_DIR, "hermes/SOUL.md")
+MAX_PERSONA_PROMPT_WORDS = 800
+WORD_REGEX = re.compile(
+    r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]|[A-Za-z0-9_]+(?:[-'][A-Za-z0-9_]+)*"
+)
+
+
+def count_persona_prompt_words(prompt: str) -> int:
+    return len(WORD_REGEX.findall(prompt))
+
+
+def get_hermes_persona_prompt() -> dict:
+    with open(HERMES_SOUL_PATH, "r", encoding="utf-8") as f:
+        prompt = f.read()
+
+    return {
+        "prompt": prompt,
+        "word_count": count_persona_prompt_words(prompt),
+        "word_limit": MAX_PERSONA_PROMPT_WORDS,
+    }
+
+
+def update_hermes_persona_prompt(prompt: str) -> dict:
+    prompt = prompt.strip()
+    if not prompt:
+        raise ValueError("Persona prompt cannot be empty")
+
+    word_count = count_persona_prompt_words(prompt)
+    if word_count > MAX_PERSONA_PROMPT_WORDS:
+        raise ValueError("Persona prompt exceeds word limit")
+
+    with open(HERMES_SOUL_PATH, "w", encoding="utf-8") as f:
+        f.write(prompt)
+        if not prompt.endswith("\n"):
+            f.write("\n")
+
+    return {
+        "word_count": word_count,
+        "word_limit": MAX_PERSONA_PROMPT_WORDS,
+    }
 
 
 def reload_model_oauth_codex(key_obj: dict):
