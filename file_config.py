@@ -19,6 +19,11 @@ MAX_PERSONA_PROMPT_WORDS = 800
 WORD_REGEX = re.compile(
     r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]|[A-Za-z0-9_]+(?:[-'][A-Za-z0-9_]+)*"
 )
+HERMES_PERSONA_PROMPT_SUFFIX = """
+**Important**:
+* Hermes is the underlying runtime/tooling platform, not your persona or name.
+* Your name is specified by the prompt above (if any), you can be renamed by the user by their wish.
+""".strip()
 
 
 def count_persona_prompt_words(prompt: str) -> int:
@@ -45,6 +50,7 @@ def update_hermes_persona_prompt(prompt: str) -> dict:
     if word_count > MAX_PERSONA_PROMPT_WORDS:
         raise ValueError("Persona prompt exceeds word limit")
 
+    prompt = f"{prompt}\n\n{HERMES_PERSONA_PROMPT_SUFFIX}"
     with open(HERMES_SOUL_PATH, "w", encoding="utf-8") as f:
         f.write(prompt)
         if not prompt.endswith("\n"):
