@@ -34,6 +34,10 @@ def get_hermes_persona_prompt() -> dict:
     with open(HERMES_SOUL_PATH, "r", encoding="utf-8") as f:
         prompt = f.read()
 
+    prompt = prompt.strip()
+    if prompt.endswith(HERMES_PERSONA_PROMPT_SUFFIX):
+        prompt = prompt[:-len(HERMES_PERSONA_PROMPT_SUFFIX)].strip()
+
     return {
         "prompt": prompt,
         "word_count": count_persona_prompt_words(prompt),
