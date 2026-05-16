@@ -496,7 +496,6 @@ def rotate_rsync_token():
 
         _restart_docker_service("webdav")
         _restart_docker_service("file_api")
-        _restart_docker_service("file_browser_frontend")
 
         return {"status": "ok", "token": new_token}
     except Exception as e:
