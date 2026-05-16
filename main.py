@@ -494,6 +494,10 @@ def rotate_rsync_token():
         os.chmod(tmp_file, 0o600)
         os.rename(tmp_file, RSYNC_SECRETS_FILE)
 
+        _restart_docker_service("webdav")
+        _restart_docker_service("file_api")
+        _restart_docker_service("file_browser_frontend")
+
         return {"status": "ok", "token": new_token}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
