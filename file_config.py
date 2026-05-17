@@ -158,6 +158,15 @@ def reload_hermes_env(provider: str, auth_method: str = "token", key: dict = {},
             "SLACK_HOME_CHANNEL": key.get("home_channel", ""),
             "SLACK_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Home",
         }
+    elif provider == "Feishu":
+        env = {
+            "FEISHU_CONNECTION_MODE": "websocket",
+            "FEISHU_APP_ID": key.get("app_id", ""),
+            "FEISHU_APP_SECRET": key.get("app_secret", ""),
+            "FEISHU_DOMAIN": key.get("domain", "feishu"),
+            "FEISHU_ALLOWED_USERS": key.get("allowed_users", ""),
+            "FEISHU_HOME_CHANNEL": key.get("home_channel", ""),
+        }
     elif provider == "Weixin":
         env = {
             "WEIXIN_ACCOUNT_ID": key.get("account_id", ""),
@@ -218,6 +227,8 @@ def get_configured_connector_providers() -> list:
                 providers.append("Telegram")
             elif line.startswith("SLACK_"):
                 providers.append("Slack")
+            elif line.startswith("FEISHU_"):
+                providers.append("Feishu")
             elif line.startswith("WEIXIN_"):
                 providers.append("Weixin")
     except Exception:
