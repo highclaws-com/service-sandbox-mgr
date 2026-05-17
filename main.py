@@ -72,6 +72,8 @@ INIT_DISK_NAME = os.environ["INIT_DISK_NAME"]
 DISKS_DIR = os.path.join(JFS_MNT, os.environ["DISKS_FOLDER_NAME"])
 BIRTH_DIR = DISKS_DIR + ".birth"
 JFS_MOUNT_CONTAINER = os.environ["JFS_MOUNT_CONTAINER"]
+AGENT_UID = int(os.environ.get("AGENT_UID", "1000"))
+AGENT_GID = int(os.environ.get("AGENT_GID", "1000"))
 
 # Regex for valid disk names: ASCII alphabets, numbers, dash, underscore
 VALID_NAME_REGEX = re.compile(r"^[a-zA-Z0-9_-]+$")
@@ -99,6 +101,20 @@ models_initialization_status = "skipped"
 JFS_INFO_TIMEOUT_SECONDS = 10
 USAGE_REFRESH_POLL_SECONDS = 2
 USAGE_REFRESH_TIMESTAMP_EPSILON = 2
+
+
+def chown_agent(path, recursive=False):
+    if not recursive or not os.path.isdir(path):
+        os.chown(path, AGENT_UID, AGENT_GID)
+        return
+
+    if recursive:
+        for root, dirs, files in os.walk(path):
+            os.chown(root, AGENT_UID, AGENT_GID)
+            for name in dirs:
+                os.chown(os.path.join(root, name), AGENT_UID, AGENT_GID)
+            for name in files:
+                os.chown(os.path.join(root, name), AGENT_UID, AGENT_GID)
 
 
 def get_disk_usage(disk):
@@ -372,6 +388,7 @@ def create_disk(name: str):
     try:
         open(birth_marker, "a").close()
         os.makedirs(full_path)
+        chown_agent(full_path)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -409,6 +426,7 @@ def clone_disk(old: str, new: str):
 
         birth_marker = os.path.join(BIRTH_DIR, new)
         open(birth_marker, "a").close()
+        chown_agent(new_path, recursive=True)
 
     except subprocess.CalledProcessError as e:
         raise HTTPException(status_code=500, detail=f"Clone failed: {e.stderr}")
@@ -978,6 +996,7 @@ if __name__ == "__main__":
     assert _check_jfs_mounted()
     os.makedirs(DISKS_DIR, exist_ok=True)
     os.makedirs(BIRTH_DIR, exist_ok=True)
+    chown_agent(DISKS_DIR)
 
     if not os.path.exists(os.path.join(DISKS_DIR, INIT_DISK_NAME)):
         create_disk(INIT_DISK_NAME)
