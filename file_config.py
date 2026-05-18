@@ -167,6 +167,14 @@ def reload_hermes_env(provider: str, auth_method: str = "token", key: dict = {},
             "FEISHU_ALLOWED_USERS": key.get("allowed_users", ""),
             "FEISHU_HOME_CHANNEL": key.get("home_channel", ""),
         }
+    elif provider == "Line":
+        env = {
+            "LINE_CHANNEL_ACCESS_TOKEN": key.get("channel_access_token", ""),
+            "LINE_CHANNEL_SECRET": key.get("channel_secret", ""),
+            "LINE_ALLOWED_USERS": key.get("allowed_users", ""),
+            "LINE_PUBLIC_URL": key.get("public_url", ""),
+            "LINE_HOME_CHANNEL": key.get("home_channel", ""),
+        }
     elif provider == "Weixin":
         env = {
             "WEIXIN_ACCOUNT_ID": key.get("account_id", ""),
@@ -229,6 +237,8 @@ def get_configured_connector_providers() -> list:
                 providers.append("Slack")
             elif line.startswith("FEISHU_"):
                 providers.append("Feishu")
+            elif line.startswith("LINE_"):
+                providers.append("Line")
             elif line.startswith("WEIXIN_"):
                 providers.append("Weixin")
     except Exception:
