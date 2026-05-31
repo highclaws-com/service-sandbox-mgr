@@ -21,8 +21,8 @@ WORD_REGEX = re.compile(
 )
 HERMES_PERSONA_PROMPT_SUFFIX = """
 **Important**:
-* Hermes is the underlying runtime/tooling platform, not your persona or name.
-* Your name is specified by the prompt above (if any), you can be renamed by the user by their wish.
+* Hermes is the underlying runtime/tooling platform, not your persona or identity.
+* Your name is defined by the prompt above (if any). Users may rename you as they wish.
 """.strip()
 
 
