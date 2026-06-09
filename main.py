@@ -27,7 +27,8 @@ from file_config import (
     get_model_proxy_stats,
     reset_model_proxy_stats,
     get_hermes_persona_prompt,
-    update_hermes_persona_prompt
+    update_hermes_persona_prompt,
+    update_hermes_timezone
 )
 
 # Database Configuration
@@ -880,6 +881,18 @@ def delete_connectors(restart: bool = Query(default=True)):
     return {"status": "ok"}
 
 
+@app.post("/api/v1/reload/timezone")
+def reload_timezone(payload: dict = Body(...)):
+    try:
+        update_hermes_timezone(payload.get("timezone") or "")
+    except Exception as e:
+        print(f"Failed to update timezone: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+    _restart_docker_service("sandbox_env")
+    return {"status": "ok"}
+
+
 @app.get("/api/v1/prompt/persona")
 def get_persona_prompt():
     try:
@@ -1000,6 +1013,13 @@ if __name__ == "__main__":
 
     if not os.path.exists(os.path.join(DISKS_DIR, INIT_DISK_NAME)):
         create_disk(INIT_DISK_NAME)
+
+    init_tz = os.environ.get("SANDBOX_INIT_TIME_ZONE")
+    if init_tz:
+        try:
+            update_hermes_timezone(init_tz)
+        except Exception as e:
+            print(f"Failed to set initial timezone: {e}")
 
     # Decide the initial model status before serving /overview, but defer the
     # remote callback until the local API is reachable; that callback can cause

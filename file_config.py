@@ -244,3 +244,16 @@ def get_configured_connector_providers() -> list:
     except Exception:
         pass
     return list(set(providers))
+
+
+def update_hermes_timezone(timezone_str: str):
+    with open(HERMES_CONFIG_PATH, "r") as f:
+        yaml_data = yaml.safe_load(f)
+
+    if timezone_str:
+        yaml_data["timezone"] = timezone_str
+    elif "timezone" in yaml_data:
+        del yaml_data["timezone"]
+
+    with open(HERMES_CONFIG_PATH, "w") as f:
+        yaml.safe_dump(yaml_data, f, default_flow_style=False, sort_keys=False)
