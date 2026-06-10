@@ -55,7 +55,7 @@ def init_db():
     try:
         with get_db_connection(autocommit=True) as conn:
             conn.execute('''
-                CREATE TABLE IF NOT EXISTS CustomDatabase (
+                CREATE TABLE IF NOT EXISTS "CustomDatabase" (
                     id SERIAL PRIMARY KEY,
                     username TEXT NOT NULL,
                     db_name TEXT NOT NULL,
@@ -601,11 +601,11 @@ def create_user_db(name: str):
     try:
         with get_db_connection() as conn:
             with conn.cursor() as cur:
-                cur.execute("SELECT 1 FROM CustomDatabase WHERE db_name = %s", (db_name,))
+                cur.execute('SELECT 1 FROM "CustomDatabase" WHERE db_name = %s', (db_name,))
                 if cur.fetchone():
                     raise HTTPException(status_code=409, detail="Database name already exists")
 
-                cur.execute("SELECT COUNT(*) FROM CustomDatabase")
+                cur.execute('SELECT COUNT(*) FROM "CustomDatabase"')
                 if cur.fetchone()[0] >= MAX_USER_DATABASES:
                     raise HTTPException(
                         status_code=403,
@@ -642,7 +642,7 @@ def create_user_db(name: str):
         # Insert into credentials table
         with get_db_connection(autocommit=True) as conn:
             conn.execute(
-                "INSERT INTO CustomDatabase (username, db_name, password) VALUES (%s, %s, %s)",
+                'INSERT INTO "CustomDatabase" (username, db_name, password) VALUES (%s, %s, %s)',
                 (username, db_name, password)
             )
 
@@ -667,7 +667,7 @@ def delete_user_db(name: str):
     try:
         with get_db_connection() as conn:
             with conn.cursor() as cur:
-                cur.execute("SELECT username FROM CustomDatabase WHERE db_name = %s", (db_name,))
+                cur.execute('SELECT username FROM "CustomDatabase" WHERE db_name = %s', (db_name,))
                 row = cur.fetchone()
                 if not row:
                     raise HTTPException(status_code=404, detail="Database credentials not found")
@@ -680,7 +680,7 @@ def delete_user_db(name: str):
 
         # Delete from credentials table
         with get_db_connection(autocommit=True) as conn:
-            conn.execute("DELETE FROM CustomDatabase WHERE db_name = %s", (db_name,))
+            conn.execute('DELETE FROM "CustomDatabase" WHERE db_name = %s', (db_name,))
 
         return {"status": "ok", "db_name": db_name}
     except HTTPException:
@@ -697,12 +697,12 @@ def list_db_and_tables():
     try:
         with get_db_connection() as conn:
             with conn.cursor() as cur:
-                cur.execute("SELECT COUNT(*) FROM CustomDatabase")
+                cur.execute('SELECT COUNT(*) FROM "CustomDatabase"')
                 total = cur.fetchone()[0]
 
                 cur.execute("""
                     SELECT username, db_name, password, created_at
-                    FROM CustomDatabase
+                    FROM "CustomDatabase"
                     ORDER BY id DESC
                     """)
                 rows = cur.fetchall()
