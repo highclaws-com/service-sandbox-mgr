@@ -74,6 +74,7 @@ INIT_DISK_NAME = os.environ["INIT_DISK_NAME"]
 DISKS_DIR = os.path.join(JFS_MNT, os.environ["DISKS_FOLDER_NAME"])
 BIRTH_DIR = DISKS_DIR + ".birth"
 JFS_MOUNT_CONTAINER = os.environ["JFS_MOUNT_CONTAINER"]
+JFS_REDIS_CONTAINER = os.environ["JFS_REDIS_CONTAINER"]
 AGENT_UID = int(os.environ.get("AGENT_UID", "1000"))
 AGENT_GID = int(os.environ.get("AGENT_GID", "1000"))
 
@@ -451,7 +452,7 @@ def jfs_mummy():
         # Set to 5 minutes (300000 ms) as a safe upper bound. The dump subprocess
         # will timeout at 120s anyway, and the finally block will unpause immediately.
         subprocess.run(
-            ["docker", "exec", "jfs_redis", "redis-cli", "CLIENT", "PAUSE", "300000", "WRITE"],
+            ["docker", "exec", JFS_REDIS_CONTAINER, "redis-cli", "CLIENT", "PAUSE", "300000", "WRITE"],
             capture_output=True, text=True, check=True, timeout=30
         )
 
@@ -466,7 +467,7 @@ def jfs_mummy():
         finally:
             # Step 3: Always unpause Redis even if dump fails
             subprocess.run(
-                ["docker", "exec", "jfs_redis", "redis-cli", "CLIENT", "UNPAUSE"],
+                ["docker", "exec", JFS_REDIS_CONTAINER, "redis-cli", "CLIENT", "UNPAUSE"],
                 capture_output=True, text=True, timeout=30
             )
 
