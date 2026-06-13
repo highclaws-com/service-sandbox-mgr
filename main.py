@@ -9,7 +9,6 @@ import time
 import json
 import base64
 import urllib.request
-import boto3
 import urllib.error
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
@@ -448,91 +447,6 @@ def clone_disk(old: str, new: str):
         raise HTTPException(status_code=500, detail=str(e))
 
     return {"status": "ok", "old": old, "new": new}
-
-
-@app.post("/api/v1/jfs/mummy")
-def jfs_mummy():
-    """Dump JuiceFS metadata to a JSON file and upload it to S3.
-    Called by the provision API relay to create a clonable snapshot."""
-    if not _check_jfs_mounted():
-        raise HTTPException(status_code=503, detail="JFS mount point not found!")
-
-    metadata_path = "/tmp/jfs_metadata.json"
-    try:
-        # Step 1: Freeze all write commands to Redis to ensure perfect JFS consistency
-        # Set to 5 minutes (300000 ms) as a safe upper bound. The dump subprocess
-        # will timeout at 120s anyway, and the finally block will unpause immediately.
-        subprocess.run(
-            ["docker", "exec", JFS_REDIS_CONTAINER, "redis-cli", "CLIENT", "PAUSE", "300000", "WRITE"],
-            capture_output=True, text=True, check=True, timeout=30
-        )
-
-        try:
-            # Step 2: Dump JFS metadata without storing S3 credentials
-            subprocess.run(
-                ["docker", "exec", JFS_MOUNT_CONTAINER,
-                 "juicefs", "dump", "redis://jfs_redis:6379/1",
-                 metadata_path],
-                capture_output=True, text=True, check=True, timeout=120
-            )
-        finally:
-            # Step 3: Always unpause Redis even if dump fails
-            subprocess.run(
-                ["docker", "exec", JFS_REDIS_CONTAINER, "redis-cli", "CLIENT", "UNPAUSE"],
-                capture_output=True, text=True, timeout=30
-            )
-
-        # Step 4: Copy the metadata dump from the jfs_mount container to host
-        subprocess.run(
-            ["docker", "cp",
-             f"{JFS_MOUNT_CONTAINER}:{metadata_path}",
-             metadata_path],
-            capture_output=True, text=True, check=True, timeout=30
-        )
-
-        # Step 5: Upload metadata to the S3 mummy marker location
-        bucket_name = os.environ.get("JFS_S3_BUCKET_NAME", "sandbox-storage")
-        bucket_key = os.environ.get("JFS_S3_KEY_NAME")
-        s3_endpoint = os.environ.get("JFS_S3_ENDPOINT")
-        access_key = os.environ.get("AWS_ACCESS_KEY_ID")
-        secret_key = os.environ.get("AWS_SECRET_ACCESS_KEY")
-
-        if not all([bucket_key, s3_endpoint, access_key, secret_key]):
-            raise HTTPException(status_code=500, detail="Missing S3 configuration")
-        s3_client = boto3.client(
-            's3',
-            endpoint_url=s3_endpoint,
-            aws_access_key_id=access_key,
-            aws_secret_access_key=secret_key,
-        )
-
-        mummy_key = f"{bucket_key}/mummy/metadata.json"
-        with open(metadata_path, 'rb') as f:
-            s3_client.put_object(
-                Bucket=bucket_name,
-                Key=mummy_key,
-                Body=f
-            )
-
-        return {
-            "status": "ok",
-            "mummy_key": mummy_key,
-            "bucket_key": bucket_key
-        }
-
-    except subprocess.CalledProcessError as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"JFS snapshot failed: {e.stderr or e.stdout}"
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Snapshot error: {e}")
-    finally:
-        # Clean up temp file
-        if os.path.exists(metadata_path):
-            os.remove(metadata_path)
 
 
 @app.post("/api/v1/rename/{old}/{new}")
