@@ -9,6 +9,5 @@ dependencies = [
     "pydantic",
     "psycopg[binary]",
     "pyyaml",
-    "tomlkit",
-    "boto3"
+    "tomlkit"
 ]
