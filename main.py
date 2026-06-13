@@ -90,6 +90,10 @@ BROWSER_PORT = os.environ.get("BROWSER_PORT", "9223")
 BROWSER_CDP_URL = f"http://{BROWSER_HOST}:{BROWSER_PORT}"
 MAX_FAVICONS = int(os.environ.get("MAX_FAVICONS", "6"))
 
+# Event service
+EVENT_API_BASE_URL = os.environ.get("EVENT_API_BASE_URL").rstrip("/")
+EVENT_API_TIMEOUT_SECONDS = int(os.environ.get("EVENT_API_TIMEOUT_SECONDS", "2"))
+
 usage_bytes = {}
 usage_lock = threading.Lock()
 disk_accesses = {}
@@ -329,6 +333,13 @@ def get_overview():
         overview["modelproxy"] = {"status": "error", "detail": e.detail}
     except Exception as e:
         overview["modelproxy"] = {"status": "error", "detail": str(e)}
+
+    try:
+        overview["crons"] = get_crons_unread_total()
+    except HTTPException as e:
+        overview["crons"] = {"status": "error", "detail": e.detail}
+    except Exception as e:
+        overview["crons"] = {"status": "error", "detail": str(e)}
 
     return overview
 
@@ -636,6 +647,17 @@ def get_browser_tabs():
         return {"status": "ok", "tab_count": len(tabs), "top_tabs": top_tabs}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+def get_crons_unread_total(include_paused: bool = True):
+    req = urllib.request.Request(
+        f"{EVENT_API_BASE_URL}/api/v1/crons/unread-total?include_paused={str(include_paused).lower()}",
+        headers={"Accept": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=EVENT_API_TIMEOUT_SECONDS) as response:
+        data = json.loads(response.read().decode())
+
+    return {"status": "ok", "total_unread": int(data.get("total_unread", 0) or 0)}
 
 
 @app.delete("/api/v1/browser/tabs")
