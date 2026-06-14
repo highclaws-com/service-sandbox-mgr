@@ -1056,11 +1056,15 @@ def ready_loopback(rids):
                     else:
                         set_loopback_error(f"reload job failed or timed out: {reload_job_id}")
                     return
+                if expect_model_reload := bool(rids):
+                    models_initialization_status = "loaded"
                 return
         except urllib.error.HTTPError as e:
             print(f"Callback HTTP error: {e.code}")
         except urllib.error.URLError as e:
             print(f"Callback URL error: {e.reason}")
+        except Exception as e:
+            print(f"Callback failed: {e}")
         time.sleep(10)
 
     print("Provision callback failed after too many retries.")
