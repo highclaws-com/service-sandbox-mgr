@@ -800,7 +800,6 @@ def get_models():
 
 @app.post("/api/v1/reload/models")
 def reload_models(rows: list[dict]):
-    global models_initialization_status
     print(f"Received reload for models: {len(rows)} items")
     if not rows:
         raise HTTPException(status_code=400, detail="Missing model payload")
@@ -838,7 +837,6 @@ def reload_models(rows: list[dict]):
     _restart_docker_service("sandbox_model_proxy", start_only=True)
     _restart_docker_service("sandbox_env")
 
-    models_initialization_status = "loaded"
     return {"status": "ok"}
 
 
@@ -939,16 +937,53 @@ def update_persona_prompt(payload: dict = Body(...)):
     return {"status": "ok", **result}
 
 
-def local_api_ready():
+def slow_ready_test():
     local_url = "http://127.0.0.1:8000/api/v1/ready"
     for _ in range(30):
         try:
-            with urllib.request.urlopen(local_url) as response:
+            with urllib.request.urlopen(local_url, timeout=2) as response:
                 if response.status == 200:
+                    delete_models(restart=True)
                     return True
-        except Exception:
-            pass
-        time.sleep(1)
+        except Exception as e:
+            print(f"Local API readiness check failed: {e}")
+        time.sleep(3)
+    return False
+
+
+def track_provision_job(api_prefix, job_id, jwt_cookie_name, jwt, timeout_seconds=30):
+    job_url = f"{api_prefix.rstrip('/')}/api/v1/job/{job_id}"
+    deadline = time.time() + timeout_seconds
+
+    while time.time() < deadline:
+        req = urllib.request.Request(job_url, method="GET")
+        if jwt_cookie_name and jwt:
+            req.add_header("Cookie", f"{jwt_cookie_name}={jwt}")
+        req.add_header("User-Agent", "curl/8.2.1")
+        req.add_header("Accept", "application/json")
+
+        try:
+            with urllib.request.urlopen(req, timeout=10) as response:
+                body = response.read().decode("utf-8")
+                payload = json.loads(body) if body else {}
+        except urllib.error.HTTPError as e:
+            print(f"Provision job poll HTTP error for {job_id}: {e.code}")
+        except urllib.error.URLError as e:
+            print(f"Provision job poll URL error for {job_id}: {e.reason}")
+        except Exception as e:
+            print(f"Provision job poll failed for {job_id}: {e}")
+        else:
+            status = payload.get("status")
+            if status == "finished":
+                print(f"Provision job {job_id} finished")
+                return True
+            if status == "failed":
+                print(f"Provision job {job_id} failed: {payload.get('error_message') or payload.get('error')}")
+                return False
+
+        time.sleep(3)
+
+    print(f"Provision job {job_id} did not finish within {timeout_seconds} seconds")
     return False
 
 
@@ -965,9 +1000,14 @@ def decode_jwt_uid(token):
 
 def ready_loopback(rids):
     global models_initialization_status
-    if not local_api_ready():
-        print("Local API did not become ready before provision callback.")
+
+    def set_loopback_error(msg):
+        global models_initialization_status
+        print(f"Initial model loopback failed: {msg}")
         models_initialization_status = "loopback_error"
+
+    if not slow_ready_test():
+        set_loopback_error("local API did not become ready for too long")
         return
 
     jwt = os.environ.get("SANDBOX_JWT")
@@ -983,13 +1023,12 @@ def ready_loopback(rids):
             missing.append("SANDBOX_PROVISION_API_CALLBK_PREFIX")
         if not provision_id:
             missing.append("SANDBOX_PROVISION_ID")
-        print(f"Provision callback skipped! missing env vars: {', '.join(missing)}")
-        models_initialization_status = "loopback_error"
+        set_loopback_error(f"provision callback skipped; missing env vars: {', '.join(missing)}")
         return
 
     uid = decode_jwt_uid(jwt)
     if uid is None:
-        models_initialization_status = "loopback_error"
+        set_loopback_error("failed to decode SANDBOX_JWT uid")
         return
 
     if uid == 1:
@@ -1006,8 +1045,17 @@ def ready_loopback(rids):
 
     for i in range(30):
         try:
-            with urllib.request.urlopen(req) as response:
-                print(f"Callback successful: {response.status}")
+            with urllib.request.urlopen(req, timeout=30) as response:
+                body = response.read().decode("utf-8")
+                callback_payload = json.loads(body) if body else {}
+                print(f"Callback successful: {response.status}, payload: {callback_payload}")
+
+                if reload_job_id := callback_payload.get("reload_job_id"):
+                    if track_provision_job(api_prefix, reload_job_id, jwt_cookie_name, jwt):
+                        models_initialization_status = "loaded"
+                    else:
+                        set_loopback_error(f"reload job failed or timed out: {reload_job_id}")
+                    return
                 return
         except urllib.error.HTTPError as e:
             print(f"Callback HTTP error: {e.code}")
@@ -1016,7 +1064,7 @@ def ready_loopback(rids):
         time.sleep(10)
 
     print("Provision callback failed after too many retries.")
-    models_initialization_status = "loopback_error"
+    set_loopback_error("provision callback failed after too many retries")
 
 
 def get_initial_model_rids() -> list:
