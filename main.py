@@ -80,7 +80,7 @@ AGENT_UID = int(os.environ.get("AGENT_UID", "1000"))
 AGENT_GID = int(os.environ.get("AGENT_GID", "1000"))
 
 # Regex for valid disk names: ASCII alphabets, numbers, dash, underscore
-VALID_NAME_REGEX = re.compile(r"^[a-zA-Z0-9_-]+$")
+VALID_NAME_REGEX = re.compile(r"^[\w\s-]+$")
 
 # Rsync
 RSYNC_SECRETS_FILE = os.environ["RSYNC_SECRETS_FILE"]
