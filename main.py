@@ -263,6 +263,8 @@ app = FastAPI(lifespan=lifespan)
 
 
 def is_valid_disk_name(name: str) -> bool:
+    if len(name) < 1 or len(name) > 32:
+        return False
     return bool(VALID_NAME_REGEX.match(name))
 
 
