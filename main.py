@@ -1129,9 +1129,13 @@ def init_tutorial_disk(locale):
         create_disk(disk_name)
 
         locale_src = os.path.join(tmp_path, locale)
-        target_path = os.path.join(DISKS_DIR, disk_name)
-        shutil.move(locale_src, target_path)
-        chown_agent(target_path, recursive=True)
+        tutorial_dst = os.path.join(DISKS_DIR, disk_name)
+        for item in os.listdir(locale_src):
+            shutil.move(
+                os.path.join(locale_src, item),
+                os.path.join(tutorial_dst, item)
+            )
+        chown_agent(tutorial_dst, recursive=True)
 
     except Exception as e:
         print(f"Failed to clone tutorial: {e}")
