@@ -916,6 +916,17 @@ def reload_timezone(payload: dict = Body(...)):
     return {"status": "ok"}
 
 
+@app.post("/api/v1/reload/locale")
+def reload_locale(payload: dict = Body(...)):
+    locale_str = payload.get("locale") or ""
+    try:
+        init_tutorial_disk(os.path.join(DISKS_DIR, "tutorial"), locale_str)
+    except Exception as e:
+        print(f"Failed to update locale: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    return {"status": "ok"}
+
+
 @app.get("/api/v1/prompt/persona")
 def get_persona_prompt():
     try:
@@ -1092,24 +1103,34 @@ def init_disks():
 
 
 def init_tutorial_disk(path, locale):
-    if not os.path.exists(path):
-        create_disk("tutorial")
-        try:
-            tmp_path = path + "_tmp"
-            subprocess.run(
-                ["git", "clone", "-b", "deploy", "--depth", "1", TUTORIAL_GIT_REPO, tmp_path],
-                check=True
-            )
+    if not locale:
+        return
 
-            locale_src = os.path.join(tmp_path, locale)
+    # to make this function idempotent
+    if os.path.exists(path):
+        target_dir = os.path.join(path, locale)
+        if os.path.exists(target_dir):
+            return
+        shutil.rmtree(path)
+    create_disk("tutorial") # create or update birth marker
 
-            for item in os.listdir(locale_src):
-                shutil.move(os.path.join(locale_src, item), os.path.join(path, item))
+    try:
+        tmp_path = path + "_tmp"
+        shutil.rmtree(tmp_path, ignore_errors=True)
+        subprocess.run(
+            ["git", "clone", "-b", "deploy", "--depth", "1", TUTORIAL_GIT_REPO, tmp_path],
+            check=True
+        )
 
-            shutil.rmtree(tmp_path, ignore_errors=True)
-            chown_agent(path, recursive=True)
-        except Exception as e:
-            print(f"Failed to clone tutorial: {e}")
+        locale_src = os.path.join(tmp_path, locale)
+
+        if os.path.isdir(locale_src):
+            shutil.move(locale_src, os.path.join(path, locale))
+
+        shutil.rmtree(tmp_path, ignore_errors=True)
+        chown_agent(path, recursive=True)
+    except Exception as e:
+        print(f"Failed to clone tutorial: {e}")
 
 
 if __name__ == "__main__":
