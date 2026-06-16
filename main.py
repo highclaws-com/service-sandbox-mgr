@@ -7,6 +7,7 @@ import secrets
 import threading
 import time
 import json
+import shutil
 import base64
 import urllib.request
 import urllib.error
@@ -70,6 +71,7 @@ def init_db():
 # JuiceFS
 JFS_MNT = os.environ["JFS_MNT"]
 INIT_DISK_NAME = os.environ["INIT_DISK_NAME"]
+TUTORIAL_GIT_REPO = os.environ["TUTORIAL_GIT_REPO"]
 DISKS_DIR = os.path.join(JFS_MNT, os.environ["DISKS_FOLDER_NAME"])
 BIRTH_DIR = DISKS_DIR + ".birth"
 JFS_MOUNT_CONTAINER = os.environ["JFS_MOUNT_CONTAINER"]
@@ -1080,14 +1082,33 @@ def get_initial_model_rids() -> list:
     return rids if isinstance(rids, list) else []
 
 
-if __name__ == "__main__":
-    assert _check_jfs_mounted()
+def init_disks():
     os.makedirs(DISKS_DIR, exist_ok=True)
     os.makedirs(BIRTH_DIR, exist_ok=True)
     chown_agent(DISKS_DIR)
 
     if not os.path.exists(os.path.join(DISKS_DIR, INIT_DISK_NAME)):
         create_disk(INIT_DISK_NAME)
+
+
+def init_tutorial_disk(path):
+    if not os.path.exists(path):
+        create_disk("tutorial")
+        try:
+            subprocess.run(
+                ["git", "clone", "-b", "deploy", "--depth", "1", TUTORIAL_GIT_REPO, path],
+                check=True
+            )
+            shutil.rmtree(os.path.join(path, ".git"), ignore_errors=True)
+            chown_agent(path, recursive=True)
+        except Exception as e:
+            print(f"Failed to clone tutorial: {e}")
+
+
+if __name__ == "__main__":
+    assert _check_jfs_mounted()
+    init_disks()
+    init_tutorial_disk(os.path.join(DISKS_DIR, "tutorial"))
 
     init_tz = os.environ.get("SANDBOX_INIT_TIME_ZONE")
     if init_tz:
