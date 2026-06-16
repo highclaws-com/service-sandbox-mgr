@@ -1091,15 +1091,22 @@ def init_disks():
         create_disk(INIT_DISK_NAME)
 
 
-def init_tutorial_disk(path):
+def init_tutorial_disk(path, locale):
     if not os.path.exists(path):
         create_disk("tutorial")
         try:
+            tmp_path = path + "_tmp"
             subprocess.run(
-                ["git", "clone", "-b", "deploy", "--depth", "1", TUTORIAL_GIT_REPO, path],
+                ["git", "clone", "-b", "deploy", "--depth", "1", TUTORIAL_GIT_REPO, tmp_path],
                 check=True
             )
-            shutil.rmtree(os.path.join(path, ".git"), ignore_errors=True)
+
+            locale_src = os.path.join(tmp_path, locale)
+
+            for item in os.listdir(locale_src):
+                shutil.move(os.path.join(locale_src, item), os.path.join(path, item))
+
+            shutil.rmtree(tmp_path, ignore_errors=True)
             chown_agent(path, recursive=True)
         except Exception as e:
             print(f"Failed to clone tutorial: {e}")
@@ -1108,7 +1115,9 @@ def init_tutorial_disk(path):
 if __name__ == "__main__":
     assert _check_jfs_mounted()
     init_disks()
-    init_tutorial_disk(os.path.join(DISKS_DIR, "tutorial"))
+
+    init_locale = os.environ.get("SANDBOX_INIT_LOCALE")
+    init_tutorial_disk(os.path.join(DISKS_DIR, "tutorial"), init_locale)
 
     init_tz = os.environ.get("SANDBOX_INIT_TIME_ZONE")
     if init_tz:
