@@ -381,7 +381,16 @@ def list_disks():
                 disk_info["last_accessed_at"] = disk_info["created_at"]
             disks.append(disk_info)
 
-    return {"status": "ready", "disks": disks}
+    try:
+        capacity_bytes = shutil.disk_usage(DISKS_DIR).total
+    except Exception:
+        capacity_bytes = 0
+
+    return {
+        "status": "ready",
+        "capacity_bytes": capacity_bytes,
+        "disks": disks
+    }
 
 
 @app.post("/api/v1/disk/{name}")
