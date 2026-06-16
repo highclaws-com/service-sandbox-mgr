@@ -920,7 +920,7 @@ def reload_timezone(payload: dict = Body(...)):
 def reload_locale(payload: dict = Body(...)):
     locale_str = payload.get("locale") or ""
     try:
-        init_tutorial_disk(os.path.join(DISKS_DIR, "tutorial"), locale_str)
+        init_tutorial_disk(locale_str)
     except Exception as e:
         print(f"Failed to update locale: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -1102,35 +1102,39 @@ def init_disks():
         create_disk(INIT_DISK_NAME)
 
 
-def init_tutorial_disk(path, locale):
+def init_tutorial_disk(locale):
     if not locale:
         return
 
-    # to make this function idempotent
-    if os.path.exists(path):
-        target_dir = os.path.join(path, locale)
-        if os.path.exists(target_dir):
-            return
-        shutil.rmtree(path)
-    create_disk("tutorial") # create or update birth marker
-
+    tmp_path = os.path.join(DISKS_DIR, "tutorial_tmp")
     try:
-        tmp_path = path + "_tmp"
-        shutil.rmtree(tmp_path, ignore_errors=True)
         subprocess.run(
             ["git", "clone", "-b", "deploy", "--depth", "1", TUTORIAL_GIT_REPO, tmp_path],
             check=True
         )
 
+        translate_file = os.path.join(tmp_path, "translate.json")
+        with open(translate_file, "r") as f:
+            translations = json.load(f)
+
+        # Make idempotent: clean up any other existing tutorial disks
+        for name in translations.values():
+            p = os.path.join(DISKS_DIR, name)
+            shutil.rmtree(p, ignore_errors=True)
+
+        # Now, re-generate the tutorial
+        disk_name = translations[locale]
+        create_disk(disk_name)
+
         locale_src = os.path.join(tmp_path, locale)
+        target_path = os.path.join(DISKS_DIR, disk_name)
+        shutil.move(locale_src, target_path)
+        chown_agent(target_path, recursive=True)
 
-        if os.path.isdir(locale_src):
-            shutil.move(locale_src, os.path.join(path, locale))
-
-        shutil.rmtree(tmp_path, ignore_errors=True)
-        chown_agent(path, recursive=True)
     except Exception as e:
         print(f"Failed to clone tutorial: {e}")
+    finally:
+        shutil.rmtree(tmp_path, ignore_errors=True)
 
 
 if __name__ == "__main__":
@@ -1138,7 +1142,7 @@ if __name__ == "__main__":
     init_disks()
 
     init_locale = os.environ.get("SANDBOX_INIT_LOCALE")
-    init_tutorial_disk(os.path.join(DISKS_DIR, "tutorial"), init_locale)
+    init_tutorial_disk(init_locale)
 
     init_tz = os.environ.get("SANDBOX_INIT_TIME_ZONE")
     if init_tz:
