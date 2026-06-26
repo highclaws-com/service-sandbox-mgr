@@ -246,6 +246,14 @@ def get_configured_connector_providers() -> list:
     return list(set(providers))
 
 
+def get_hermes_timezone() -> dict:
+    with open(HERMES_CONFIG_PATH, "r") as f:
+        yaml_data = yaml.safe_load(f) or {}
+
+    timezone_str = yaml_data.get("timezone") or ""
+    return {"timezone": timezone_str}
+
+
 def update_hermes_timezone(timezone_str: str):
     with open(HERMES_CONFIG_PATH, "r") as f:
         yaml_data = yaml.safe_load(f)

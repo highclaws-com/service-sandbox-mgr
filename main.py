@@ -29,7 +29,8 @@ from file_config import (
     reset_model_proxy_stats,
     get_hermes_persona_prompt,
     update_hermes_persona_prompt,
-    update_hermes_timezone
+    update_hermes_timezone,
+    get_hermes_timezone
 )
 
 # Database Configuration
@@ -538,6 +539,8 @@ def rotate_rsync_token():
         os.chmod(tmp_file, 0o600)
         os.rename(tmp_file, RSYNC_SECRETS_FILE)
 
+        # Rsync does not restart Hermes runtime, so we allow console UI
+        # to call this API directly without relaying via rq workers.
         _restart_docker_service("webdav")
         _restart_docker_service("file_api")
 
@@ -913,6 +916,16 @@ def delete_connectors(restart: bool = Query(default=True)):
     if restart:
         _restart_docker_service("sandbox_env")
     return {"status": "ok"}
+
+
+@app.get("/api/v1/reload/timezone")
+def get_timezone():
+    try:
+        return get_hermes_timezone()
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Hermes config file not found")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to read timezone: {e}")
 
 
 @app.post("/api/v1/reload/timezone")
