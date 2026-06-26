@@ -918,7 +918,7 @@ def delete_connectors(restart: bool = Query(default=True)):
     return {"status": "ok"}
 
 
-@app.get("/api/v1/reload/timezone")
+@app.get("/api/v1/timezone")
 def get_timezone():
     try:
         return get_hermes_timezone()
