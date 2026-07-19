@@ -118,12 +118,7 @@ def chown_agent(path, recursive=False):
         return
 
     if recursive:
-        for root, dirs, files in os.walk(path):
-            os.chown(root, AGENT_UID, AGENT_GID)
-            for name in dirs:
-                os.chown(os.path.join(root, name), AGENT_UID, AGENT_GID)
-            for name in files:
-                os.chown(os.path.join(root, name), AGENT_UID, AGENT_GID)
+        subprocess.run(["chown", "-R", f"{AGENT_UID}:{AGENT_GID}", path])
 
 
 def get_disk_usage(disk):
@@ -443,6 +438,7 @@ def clone_disk(old: str, new: str):
             JFS_MOUNT_CONTAINER,
             "juicefs",
             "clone",
+            "-p",
             old_path,
             new_path,
         ]
@@ -453,7 +449,7 @@ def clone_disk(old: str, new: str):
 
         birth_marker = os.path.join(BIRTH_DIR, new)
         open(birth_marker, "a").close()
-        chown_agent(new_path, recursive=True)
+        chown_agent(new_path, recursive=False)
 
     except subprocess.CalledProcessError as e:
         raise HTTPException(status_code=500, detail=f"Clone failed: {e.stderr}")
