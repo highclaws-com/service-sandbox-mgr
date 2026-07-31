@@ -123,7 +123,7 @@ def get_model_proxy_usage():
     model = model_usage["model"]
     usage = model_usage["usage"]
     pricing = model_usage["period_quota"]["pricing"]
-    if model in pricing:
+    if model:
         usage[model] = Counter(usage.get(model)) + Counter(
             input_tokens=max(0,
                 stats["prompt_tokens_total"]
@@ -136,14 +136,17 @@ def get_model_proxy_usage():
         )
 
     # Prices are USD per 1M tokens, equal to microdollars per token.
-    used_microdollars = math.ceil(sum(
-        tokens["input_tokens"] * pricing[model]["input_price"]
-        + tokens["output_tokens"] * pricing[model]["output_price"]
-        for model, tokens in usage.items()
-    ))
+    used_microdollars = 0
+    for model, tokens in usage.items():
+        model_pricing = pricing.get(model, pricing["_"])
+        used_microdollars += (
+            tokens["input_tokens"] * model_pricing["input_price"]
+            + tokens["output_tokens"] * model_pricing["output_price"]
+        )
+    used_microdollars = math.ceil(used_microdollars)
     quota_microdollars = model_usage["period_quota"]["microdollars"]
     quota_used_up = (
-        model in pricing and used_microdollars >= quota_microdollars
+        bool(model) and used_microdollars >= quota_microdollars
     )
 
     return {
