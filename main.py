@@ -192,7 +192,7 @@ def monitor_disk_usage():
                 time.sleep(1)
 
         except Exception:
-            time.sleep(1)
+            time.sleep(30)
 
 
 def monitor_model_usage():
