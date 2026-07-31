@@ -1,4 +1,3 @@
-from collections import Counter
 import json
 import math
 import os
@@ -125,16 +124,17 @@ def get_model_proxy_usage():
     usage = model_usage["usage"]
     pricing = model_usage["period_quota"]["pricing"]
     if model:
-        usage[model] = Counter(usage.get(model)) + Counter(
-            input_tokens=max(0,
+        previous_model_usage = usage.get(model, {})
+        usage[model] = {
+            "input_tokens": previous_model_usage.get("input_tokens", 0) + max(0,
                 stats["prompt_tokens_total"]
                 - model_usage["last_stats"]["input_tokens"]
             ),
-            output_tokens=max(0,
+            "output_tokens": previous_model_usage.get("output_tokens", 0) + max(0,
                 stats["completion_tokens_total"]
                 - model_usage["last_stats"]["output_tokens"]
             ),
-        )
+        }
 
     # Prices are USD per 1M tokens, equal to microdollars per token.
     used_microdollars = 0
@@ -143,8 +143,8 @@ def get_model_proxy_usage():
         if not model_pricing:
             continue
         used_microdollars += (
-            tokens["input_tokens"] * model_pricing["input_price"]
-            + tokens["output_tokens"] * model_pricing["output_price"]
+            tokens.get("input_tokens", 0) * model_pricing["input_price"]
+            + tokens.get("output_tokens", 0) * model_pricing["output_price"]
         )
     used_microdollars = math.ceil(used_microdollars)
     quota_microdollars = model_usage["period_quota"]["microdollars"]
