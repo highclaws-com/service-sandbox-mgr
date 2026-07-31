@@ -1,4 +1,6 @@
+from collections import Counter
 import json
+import math
 import os
 import re
 import yaml
@@ -9,7 +11,20 @@ HOST_SECRETS_DIR = os.environ.get("HOST_SECRETS_DIR", "/host_secrets")
 HOST_MODEL_PROXY_DIR = os.environ.get("HOST_MODEL_PROXY_DIR", "/host_app/sandbox_model_proxy")
 HOST_ENV_DEFAULT_DIR = os.environ.get("HOST_ENV_DEFAULT_DIR", "/host_app/sandbox_env_default")
 MODEL_PROXY_STATS_FILE = os.environ.get("MODEL_PROXY_STATS_FILE", "/mnt/clawshell/stats.json")
-
+MODEL_PROXY_USAGE_FILE = os.environ.get("MODEL_PROXY_USAGE_FILE", "/mnt/clawshell/usage.json")
+MODEL_PROXY_USAGE_SCHEMA = {
+    "model": "",
+    "usage": {},
+    "last_stats": {
+        "input_tokens": 0,
+        "output_tokens": 0,
+    },
+    "period_quota": {
+        "period_start": None,
+        "microdollars": 0,
+        "pricing": {},
+    },
+}
 CODEX_PATH = os.path.join(HOST_SECRETS_DIR, "codex.json")
 CLAWSHELL_CONFIG_PATH = os.path.join(HOST_MODEL_PROXY_DIR, "clawshell.toml")
 HERMES_CONFIG_PATH = os.path.join(HOST_ENV_DEFAULT_DIR, "hermes/config.yaml")
@@ -87,37 +102,100 @@ def reload_model_token(virtual_key_name: str, actual_key: str):
 
 def get_model_proxy_stats():
     stats = {
-        "status": "ok",
         "requests_total": 0,
         "prompt_tokens_total": 0,
         "completion_tokens_total": 0,
     }
-    if not os.path.exists(MODEL_PROXY_STATS_FILE):
-        return stats
-
-    with open(MODEL_PROXY_STATS_FILE, "r") as f:
-        data = json.load(f)
-
-    requests_total = int(data.get("requests_total", 0) or 0)
-    prompt_tokens_total = int(data.get("prompt_tokens_total", 0) or 0)
-    completion_tokens_total = int(data.get("completion_tokens_total", 0) or 0)
-    stats.update({
-        "requests_total": requests_total,
-        "prompt_tokens_total": prompt_tokens_total,
-        "completion_tokens_total": completion_tokens_total,
-        "total_tokens_used": prompt_tokens_total + completion_tokens_total,
-    })
+    if os.path.exists(MODEL_PROXY_STATS_FILE):
+        with open(MODEL_PROXY_STATS_FILE, "r") as f:
+            stats = json.load(f)
     return stats
 
 
-def reset_model_proxy_stats():
-    empty_stats = {
-        "requests_total": 0,
-        "prompt_tokens_total": 0,
-        "completion_tokens_total": 0,
+def get_model_proxy_usage():
+    stats = get_model_proxy_stats()
+    model_usage = MODEL_PROXY_USAGE_SCHEMA
+    if os.path.exists(MODEL_PROXY_USAGE_FILE):
+        with open(MODEL_PROXY_USAGE_FILE, "r") as f:
+            model_usage = json.load(f)
+
+    # calculate model usage price and test if it is over used
+    model = model_usage["model"]
+    usage = model_usage["usage"]
+    pricing = model_usage["period_quota"]["pricing"]
+    if model in pricing:
+        usage[model] = Counter(usage.get(model)) + Counter(
+            input_tokens=(
+                stats["prompt_tokens_total"]
+                - model_usage["last_stats"]["input_tokens"]
+            ),
+            output_tokens=(
+                stats["completion_tokens_total"]
+                - model_usage["last_stats"]["output_tokens"]
+            ),
+        )
+
+    # Prices are USD per 1M tokens, equal to microdollars per token.
+    used_microdollars = math.ceil(sum(
+        tokens["input_tokens"] * pricing[model]["input_price"]
+        + tokens["output_tokens"] * pricing[model]["output_price"]
+        for model, tokens in usage.items()
+    ))
+    quota_microdollars = model_usage["period_quota"]["microdollars"]
+    quota_used_up = (
+        model in pricing and used_microdollars >= quota_microdollars
+    )
+
+    return {
+        **stats,
+        "total_tokens_used": (
+            stats["prompt_tokens_total"] + stats["completion_tokens_total"]
+        ),
+        "period_start": model_usage["period_quota"]["period_start"],
+        "used_microdollars": used_microdollars,
+        "quota_microdollars": quota_microdollars,
+        "quota_used_up": quota_used_up,
+        "usage": usage,
     }
-    with open(MODEL_PROXY_STATS_FILE, "w") as f:
-        json.dump(empty_stats, f, indent=2)
+
+
+def set_model_proxy_usage(period_quota=None, switch_model=None):
+    model_usage = MODEL_PROXY_USAGE_SCHEMA
+    if os.path.exists(MODEL_PROXY_USAGE_FILE):
+        with open(MODEL_PROXY_USAGE_FILE, "r") as f:
+            model_usage = json.load(f)
+
+    if period_quota:
+        if (
+            model_usage["period_quota"]["period_start"]
+            != period_quota["period_start"]
+        ):
+            stats = get_model_proxy_stats()
+            model_usage = {
+                **model_usage,
+                "usage": {},
+                "last_stats": {
+                    "input_tokens": stats["prompt_tokens_total"],
+                    "output_tokens": stats["completion_tokens_total"],
+                },
+            }
+        model_usage = model_usage | {"period_quota": period_quota}
+
+    if switch_model is not None:
+        model_usage = {
+            **model_usage,
+            "model": switch_model, # switch model
+            "usage": get_model_proxy_usage()["usage"],
+            "last_stats": {
+                "input_tokens": 0,
+                "output_tokens": 0,
+            },
+        }
+        if os.path.exists(MODEL_PROXY_STATS_FILE):
+            os.remove(MODEL_PROXY_STATS_FILE)
+
+    with open(MODEL_PROXY_USAGE_FILE, "w") as f:
+        json.dump(model_usage, f, indent=2)
 
 
 def reload_hermes_yaml(model_id: str = "unset", virtual_key_name: str = "unset"):
