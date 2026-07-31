@@ -20,6 +20,7 @@ MODEL_PROXY_USAGE_SCHEMA = {
         "output_tokens": 0,
     },
     "period_quota": {
+        "usage_id": None,
         "period_start": None,
         "microdollars": 0,
         "pricing": {},
@@ -154,6 +155,7 @@ def get_model_proxy_usage():
         "total_tokens_used": (
             stats["prompt_tokens_total"] + stats["completion_tokens_total"]
         ),
+        "usage_id": model_usage["period_quota"]["usage_id"],
         "period_start": model_usage["period_quota"]["period_start"],
         "used_microdollars": used_microdollars,
         "quota_microdollars": quota_microdollars,
