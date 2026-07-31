@@ -112,6 +112,16 @@ USAGE_REFRESH_POLL_SECONDS = 2
 USAGE_REFRESH_TIMESTAMP_EPSILON = 2
 
 
+# IMPORTANT: Public HighClaws control-plane APIs are behind Cloudflare, which
+# rejects urllib's default ``Python-urllib/*`` User-Agent with HTTP 403. All new
+# requests to those APIs must use this helper instead of calling urlopen
+# directly. Internal Docker-network and localhost requests do not need it.
+def open_control_plane_request(req: urllib.request.Request, timeout: int = 12):
+    req.add_header("User-Agent", "curl/8.2.1")
+    req.add_header("Accept", "application/json")
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
 def chown_agent(path, recursive=False):
     if not recursive or not os.path.isdir(path):
         os.chown(path, AGENT_UID, AGENT_GID)
@@ -199,9 +209,8 @@ def monitor_model_usage():
     model_quota_used_up = None
     while not shutdown_event.is_set():
         try:
-            with urllib.request.urlopen(
-                os.environ["MODEL_QUOTA_URL"], timeout=10
-            ) as response:
+            req = urllib.request.Request(os.environ["MODEL_QUOTA_URL"])
+            with open_control_plane_request(req) as response:
                 set_model_proxy_usage(
                     period_quota=json.loads(response.read())
                 )
@@ -1028,11 +1037,8 @@ def track_provision_job(api_prefix, job_id, jwt_cookie_name, jwt, timeout_second
         req = urllib.request.Request(job_url, method="GET")
         if jwt_cookie_name and jwt:
             req.add_header("Cookie", f"{jwt_cookie_name}={jwt}")
-        req.add_header("User-Agent", "curl/8.2.1")
-        req.add_header("Accept", "application/json")
-
         try:
-            with urllib.request.urlopen(req, timeout=10) as response:
+            with open_control_plane_request(req) as response:
                 body = response.read().decode("utf-8")
                 payload = json.loads(body) if body else {}
         except urllib.error.HTTPError as e:
@@ -1108,13 +1114,9 @@ def ready_loopback(rids):
 
     req = urllib.request.Request(url, method="POST")
     req.add_header("Cookie", f"{jwt_cookie_name}={jwt}")
-    # Spoof the curl User-Agent to keep your Cloudflare stats categorized correctly
-    req.add_header("User-Agent", "curl/8.2.1")
-    req.add_header("Accept", "application/json")
-
     for i in range(30):
         try:
-            with urllib.request.urlopen(req, timeout=30) as response:
+            with open_control_plane_request(req) as response:
                 body = response.read().decode("utf-8")
                 callback_payload = json.loads(body) if body else {}
                 print(f"Callback successful: {response.status}, payload: {callback_payload}")
