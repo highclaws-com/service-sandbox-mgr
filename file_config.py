@@ -125,11 +125,11 @@ def get_model_proxy_usage():
     pricing = model_usage["period_quota"]["pricing"]
     if model in pricing:
         usage[model] = Counter(usage.get(model)) + Counter(
-            input_tokens=(
+            input_tokens=max(0,
                 stats["prompt_tokens_total"]
                 - model_usage["last_stats"]["input_tokens"]
             ),
-            output_tokens=(
+            output_tokens=max(0,
                 stats["completion_tokens_total"]
                 - model_usage["last_stats"]["output_tokens"]
             ),
