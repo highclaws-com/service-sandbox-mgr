@@ -21,7 +21,8 @@ MODEL_PROXY_USAGE_SCHEMA = {
     "period_quota": {
         "usage_id": None,
         "period_start": None,
-        "microdollars": 0,
+        "used_microdollars": 0,
+        "quota_microdollars": 0,
         "pricing": {},
     },
 }
@@ -147,7 +148,7 @@ def get_model_proxy_usage():
             + tokens.get("output_tokens", 0) * model_pricing["output_price"]
         )
     used_microdollars = math.ceil(used_microdollars)
-    quota_microdollars = model_usage["period_quota"]["microdollars"]
+    quota_microdollars = model_usage["period_quota"].get("quota_microdollars", 0)
     quota_used_up = (
         bool(model) and used_microdollars > quota_microdollars
     )
