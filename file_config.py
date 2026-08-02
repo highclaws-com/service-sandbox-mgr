@@ -21,6 +21,7 @@ MODEL_PROXY_USAGE_SCHEMA = {
     "period_quota": {
         "usage_id": None,
         "period_start": None,
+        "model_usage_reset_at": None,
         "used_microdollars": 0,
         "quota_microdollars": 0,
         "pricing": {},
@@ -160,6 +161,9 @@ def get_model_proxy_usage():
         ),
         "usage_id": model_usage["period_quota"]["usage_id"],
         "period_start": model_usage["period_quota"]["period_start"],
+        "model_usage_reset_at": model_usage["period_quota"].get(
+            "model_usage_reset_at"
+        ),
         "used_microdollars": used_microdollars,
         "quota_microdollars": quota_microdollars,
         "quota_used_up": quota_used_up,
@@ -177,6 +181,8 @@ def set_model_proxy_usage(period_quota=None, switch_model=None):
         if (
             model_usage["period_quota"]["period_start"]
             != period_quota["period_start"]
+            or model_usage["period_quota"].get("model_usage_reset_at")
+            != period_quota.get("model_usage_reset_at")
         ):
             stats = get_model_proxy_stats()
             model_usage = {
