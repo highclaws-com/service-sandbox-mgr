@@ -80,8 +80,8 @@ JFS_REDIS_CONTAINER = os.environ["JFS_REDIS_CONTAINER"]
 AGENT_UID = int(os.environ.get("AGENT_UID", "1000"))
 AGENT_GID = int(os.environ.get("AGENT_GID", "1000"))
 
-# Regex for valid disk names: ASCII alphabets, numbers, dash, underscore
-VALID_NAME_REGEX = re.compile(r"^[\w\s-]+$")
+# Unicode letters, numbers, underscores, spaces, and hyphens.
+VALID_NAME_REGEX = re.compile(r"^[\w -]+$")
 
 # Rsync
 RSYNC_SECRETS_FILE = os.environ["RSYNC_SECRETS_FILE"]
