@@ -97,7 +97,7 @@ EVENT_API_BASE_URL = os.environ.get("EVENT_API_BASE_URL").rstrip("/")
 EVENT_API_TIMEOUT_SECONDS = int(os.environ.get("EVENT_API_TIMEOUT_SECONDS", "2"))
 
 # Search engine
-SEARCH_ENGINE_URL = os.environ.get("SEARCH_ENGINE_URL", "").rstrip("/")
+SEARCH_ENGINE_URL = os.environ["SEARCH_ENGINE_URL"].rstrip("/")
 
 usage_bytes = {}
 usage_lock = threading.Lock()
@@ -109,6 +109,7 @@ shutdown_event = threading.Event()
 longrun_process = None
 
 models_initialization_status = "skipped"
+search_status = None
 
 JFS_INFO_TIMEOUT_SECONDS = 10
 USAGE_REFRESH_POLL_SECONDS = 2
@@ -169,6 +170,28 @@ def get_disk_usage(disk):
             return int(match.group(1))
 
     return None
+
+
+def monitor_indexing():
+    global search_status
+
+    while not shutdown_event.is_set():
+        try:
+            req = urllib.request.Request(
+                f"{SEARCH_ENGINE_URL}/api/v1/status"
+            )
+            with urllib.request.urlopen(req, timeout=5) as response:
+                search_status = json.loads(response.read())
+
+            for _ in range(5):
+                if shutdown_event.is_set():
+                    break
+                time.sleep(1)
+        except Exception:
+            for _ in range(5):
+                if shutdown_event.is_set():
+                    break
+                time.sleep(1)
 
 
 def monitor_disk_usage():
@@ -290,16 +313,8 @@ async def lifespan(app: FastAPI):
     thread_model_usage = threading.Thread(target=monitor_model_usage, daemon=True)
     thread_model_usage.start()
 
-    # Trigger startup indexing (best-effort, fire-and-forget)
-    if SEARCH_ENGINE_URL:
-        try:
-            req = urllib.request.Request(
-                f"{SEARCH_ENGINE_URL}/api/v1/index", method="POST"
-            )
-            urllib.request.urlopen(req, timeout=5)
-            print("Startup indexing triggered.")
-        except Exception as e:
-            print(f"Startup indexing trigger failed (non-fatal): {e}")
+    thread_indexing = threading.Thread(target=monitor_indexing, daemon=True)
+    thread_indexing.start()
 
     yield
     shutdown_event.set()
@@ -308,6 +323,7 @@ async def lifespan(app: FastAPI):
     thread_activity.join(timeout=5)
     thread_disk_usage.join(timeout=5)
     thread_model_usage.join(timeout=5)
+    thread_indexing.join(timeout=5)
 
 
 app = FastAPI(lifespan=lifespan)
@@ -373,6 +389,11 @@ def get_overview():
         overview["models"] = {"status": "error", "detail": e.detail}
     except Exception as e:
         overview["models"] = {"status": "error", "detail": str(e)}
+
+    if search_status:
+        overview["search"] = search_status
+    else:
+        overview["search"] = {}
 
     try:
         overview["connectors"] = {"providers": get_configured_connector_providers()}
@@ -1226,6 +1247,16 @@ if __name__ == "__main__":
             update_hermes_timezone(init_tz)
         except Exception as e:
             print(f"Failed to set initial timezone: {e}")
+
+    # Trigger startup indexing before the API server accepts traffic
+    try:
+        req = urllib.request.Request(
+            f"{SEARCH_ENGINE_URL}/api/v1/index", method="POST"
+        )
+        urllib.request.urlopen(req, timeout=5)
+        print("Startup indexing triggered.")
+    except Exception as e:
+        print(f"Startup indexing trigger failed: {e}")
 
     # Decide the initial model status before serving /overview, but defer the
     # remote callback until the local API is reachable; that callback can cause
