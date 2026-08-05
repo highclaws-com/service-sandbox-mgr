@@ -96,6 +96,9 @@ MAX_FAVICONS = int(os.environ.get("MAX_FAVICONS", "6"))
 EVENT_API_BASE_URL = os.environ.get("EVENT_API_BASE_URL").rstrip("/")
 EVENT_API_TIMEOUT_SECONDS = int(os.environ.get("EVENT_API_TIMEOUT_SECONDS", "2"))
 
+# Search engine
+SEARCH_ENGINE_URL = os.environ.get("SEARCH_ENGINE_URL", "").rstrip("/")
+
 usage_bytes = {}
 usage_lock = threading.Lock()
 disk_accesses = {}
@@ -286,6 +289,17 @@ async def lifespan(app: FastAPI):
 
     thread_model_usage = threading.Thread(target=monitor_model_usage, daemon=True)
     thread_model_usage.start()
+
+    # Trigger startup indexing (best-effort, fire-and-forget)
+    if SEARCH_ENGINE_URL:
+        try:
+            req = urllib.request.Request(
+                f"{SEARCH_ENGINE_URL}/api/v1/index", method="POST"
+            )
+            urllib.request.urlopen(req, timeout=5)
+            print("Startup indexing triggered.")
+        except Exception as e:
+            print(f"Startup indexing trigger failed (non-fatal): {e}")
 
     yield
     shutdown_event.set()
