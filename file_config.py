@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import math
 import os
@@ -11,6 +12,9 @@ HOST_MODEL_PROXY_DIR = os.environ.get("HOST_MODEL_PROXY_DIR", "/host_app/sandbox
 HOST_ENV_DEFAULT_DIR = os.environ.get("HOST_ENV_DEFAULT_DIR", "/host_app/sandbox_env_default")
 MODEL_PROXY_STATS_FILE = os.environ.get("MODEL_PROXY_STATS_FILE", "/mnt/clawshell/stats.json")
 MODEL_PROXY_USAGE_FILE = os.environ.get("MODEL_PROXY_USAGE_FILE", "/mnt/clawshell/usage.json")
+BROWSER_EGRESS_CONFIG_FILE = os.environ.get(
+    "BROWSER_EGRESS_CONFIG_FILE", "/mnt/browser_egress/wg_ip"
+)
 MODEL_PROXY_USAGE_SCHEMA = {
     "model": "",
     "usage": {},
@@ -45,6 +49,31 @@ HERMES_PERSONA_PROMPT_SUFFIX = """
 
 def count_persona_prompt_words(prompt: str) -> int:
     return len(WORD_REGEX.findall(prompt))
+
+
+def get_browser_egress() -> dict:
+    try:
+        with open(BROWSER_EGRESS_CONFIG_FILE, "r", encoding="utf-8") as f:
+            wg_ip = f.read().strip()
+    except FileNotFoundError:
+        wg_ip = ""
+
+    return {"enabled": bool(wg_ip), "wg_ip": wg_ip or None}
+
+
+def set_browser_egress(wg_ip: str | None) -> dict:
+    if wg_ip is None:
+        try:
+            os.remove(BROWSER_EGRESS_CONFIG_FILE)
+        except FileNotFoundError:
+            pass
+        return get_browser_egress()
+
+    safe_wg_ip = ipaddress.ip_address(wg_ip)
+    os.makedirs(os.path.dirname(BROWSER_EGRESS_CONFIG_FILE), exist_ok=True)
+    with open(BROWSER_EGRESS_CONFIG_FILE, "w", encoding="utf-8") as f:
+        f.write(f"{safe_wg_ip}\n")
+    return get_browser_egress()
 
 
 def get_hermes_persona_prompt() -> dict:

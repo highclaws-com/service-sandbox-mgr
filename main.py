@@ -27,6 +27,8 @@ from file_config import (
     get_configured_connector_providers,
     get_model_proxy_usage,
     set_model_proxy_usage,
+    get_browser_egress,
+    set_browser_egress,
     get_hermes_persona_prompt,
     update_hermes_persona_prompt,
     update_hermes_timezone,
@@ -91,6 +93,7 @@ BROWSER_HOST = os.environ.get("BROWSER_HOST", "web_browser")
 BROWSER_PORT = os.environ.get("BROWSER_PORT", "9223")
 BROWSER_CDP_URL = f"http://{BROWSER_HOST}:{BROWSER_PORT}"
 MAX_FAVICONS = int(os.environ.get("MAX_FAVICONS", "6"))
+BROWSER_EGRESS_WG_IP = os.environ.get("SANDBOX_BROWSER_EGRESS_WG_IP", "")
 
 # Event service
 EVENT_API_BASE_URL = os.environ.get("EVENT_API_BASE_URL").rstrip("/")
@@ -878,6 +881,97 @@ def _restart_docker_service(service_name: str, stop_only: bool = False, start_on
         err_msg = f"Failed to {action} {service_name}: {e}"
         print(err_msg)
         raise HTTPException(status_code=500, detail=err_msg)
+
+
+def _get_browser_egress_connect():
+    res = subprocess.run(
+        ["docker", "ps", "-q", "--filter", "label=com.docker.compose.service=wireguard-server"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    container_id = res.stdout.strip().split()[0]
+    dump = subprocess.run(
+        ["docker", "exec", container_id, "wg", "show", "wg0", "dump"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+
+    # Example `wg show wg0 dump` output (tab-separated, without a header):
+    # LOCAL_PRIVATE_KEY  LOCAL_PUBLIC_KEY   51820  off
+    # REMOTE_PUBLIC_KEY (none)  198.51.100.8:51820  10.8.255.254/32  1720000000  1024  2048  25
+    wg_local_public_key = dump[0].split("\t")[1]
+    peer = None
+    for row in dump[1:]:
+        peer_fields = row.split("\t")
+        if peer_fields[3] == f"{BROWSER_EGRESS_WG_IP}/32":
+            peer = peer_fields
+            break
+
+    return container_id, {
+        "wg_local_public_key": wg_local_public_key,
+        "browser_egress_wg_ip": BROWSER_EGRESS_WG_IP,
+        "allowed_ips": "10.8.0.0/16",
+        "wg_remote_public_key": peer[0] if peer else None,
+        "latest_handshake": int(peer[4]) if peer else 0,
+    }
+
+
+@app.get("/api/v1/browser/egress-connect")
+def get_browser_egress_connect():
+    container_id, state = _get_browser_egress_connect()
+    healthy = bool(state["wg_remote_public_key"]) and subprocess.run(
+        ["docker", "exec", container_id, "nc", "-z", "-w", "2", BROWSER_EGRESS_WG_IP, "1080"],
+        capture_output=True,
+    ).returncode == 0
+    return {"status": "ok", **state, "healthy": healthy}
+
+
+@app.post("/api/v1/browser/egress-connect")
+def update_browser_egress_connect(payload: dict = Body(...)):
+    new_public_key = str(payload.get("public_key", "")).strip()
+    if not new_public_key:
+        raise HTTPException(status_code=400, detail="Missing public_key")
+
+    container_id, state = _get_browser_egress_connect()
+    command = ["docker", "exec", container_id, "wg", "set", "wg0"]
+    if state["wg_remote_public_key"] and state["wg_remote_public_key"] != new_public_key:
+        command += ["peer", state["wg_remote_public_key"], "remove"]
+    command += ["peer", new_public_key, "allowed-ips", f"{BROWSER_EGRESS_WG_IP}/32"]
+
+    try:
+        subprocess.run(command, capture_output=True, text=True, check=True)
+        subprocess.run(
+            ["docker", "exec", container_id, "sh", "-c", "wg showconf wg0 > /config/wg_confs/wg0.conf"],
+            check=True,
+        )
+    except subprocess.CalledProcessError as e:
+        raise HTTPException(status_code=400, detail=e.stderr or "Invalid public_key") from e
+
+    _, state = _get_browser_egress_connect()
+    return {"status": "ok", **state}
+
+
+@app.get("/api/v1/browser/egress-switch")
+def get_browser_egress_switch():
+    return {"status": "ok", **get_browser_egress()}
+
+
+@app.put("/api/v1/browser/egress-switch")
+def update_browser_egress_switch():
+    state = set_browser_egress(BROWSER_EGRESS_WG_IP)
+    _restart_docker_service("proxy")
+    _restart_docker_service("web_browser")
+    return {"status": "ok", **state}
+
+
+@app.delete("/api/v1/browser/egress-switch")
+def delete_browser_egress_switch():
+    state = set_browser_egress(None)
+    _restart_docker_service("proxy")
+    _restart_docker_service("web_browser")
+    return {"status": "ok", **state}
 
 
 @app.get("/api/v1/reload/models")
