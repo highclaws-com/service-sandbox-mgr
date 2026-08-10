@@ -93,7 +93,7 @@ BROWSER_HOST = os.environ.get("BROWSER_HOST", "web_browser")
 BROWSER_PORT = os.environ.get("BROWSER_PORT", "9223")
 BROWSER_CDP_URL = f"http://{BROWSER_HOST}:{BROWSER_PORT}"
 MAX_FAVICONS = int(os.environ.get("MAX_FAVICONS", "6"))
-BROWSER_EGRESS_WG_IP = os.environ.get("SANDBOX_BROWSER_EGRESS_WG_IP", "")
+BROWSER_EGRESS_WG_IP = os.environ.get("BROWSER_EGRESS_WG_IP", "")
 
 # Event service
 EVENT_API_BASE_URL = os.environ.get("EVENT_API_BASE_URL").rstrip("/")
