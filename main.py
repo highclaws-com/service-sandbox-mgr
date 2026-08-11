@@ -303,6 +303,30 @@ def monitor_disk_activity():
         time.sleep(2)
 
 
+def _is_docker_service_running(service_name: str) -> bool:
+    res = subprocess.run(
+        [
+            "docker", "ps", "-q",
+            "--filter", f"label=com.docker.compose.service={service_name}",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return bool(res.stdout.strip())
+
+
+def monitor_and_heal_docker_sidecars():
+    while not shutdown_event.is_set():
+        for sidecar_service in ("proxy", "devtool_proxy"):
+            try:
+                if not _is_docker_service_running(sidecar_service):
+                    _restart_docker_service(sidecar_service, start_only=True)
+            except Exception as e:
+                print(f"Failed to recover docker service {sidecar_service}: {e}")
+        shutdown_event.wait(5)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
@@ -319,6 +343,12 @@ async def lifespan(app: FastAPI):
     thread_indexing = threading.Thread(target=monitor_indexing, daemon=True)
     thread_indexing.start()
 
+    thread_sidecars = threading.Thread(
+        target=monitor_and_heal_docker_sidecars,
+        daemon=True,
+    )
+    thread_sidecars.start()
+
     yield
     shutdown_event.set()
     if longrun_process and longrun_process.poll() is None:
@@ -327,6 +357,7 @@ async def lifespan(app: FastAPI):
     thread_disk_usage.join(timeout=5)
     thread_model_usage.join(timeout=5)
     thread_indexing.join(timeout=5)
+    thread_sidecars.join(timeout=5)
 
 
 app = FastAPI(lifespan=lifespan)
@@ -1144,6 +1175,9 @@ def update_persona_prompt(payload: dict = Body(...)):
     return {"status": "ok", **result}
 
 
+##############################################
+# Below are initialization process functions
+##############################################
 def slow_ready_test():
     local_url = "http://127.0.0.1:8000/api/v1/ready"
     for _ in range(30):
