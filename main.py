@@ -117,6 +117,8 @@ search_status = None
 JFS_INFO_TIMEOUT_SECONDS = 10
 USAGE_REFRESH_POLL_SECONDS = 2
 USAGE_REFRESH_TIMESTAMP_EPSILON = 2
+DOCKER_SERVICE_HEAL_MAX_RETRIES = 3
+DOCKER_SERVICE_HEAL_RETRY_SECONDS = 5
 
 
 ########################################
@@ -211,17 +213,46 @@ def _get_crons_unread_total(include_paused: bool = True):
     return {"status": "ok", "total_unread": int(data.get("total_unread", 0) or 0)}
 
 
-def _is_docker_service_running(service_name: str) -> bool:
-    res = subprocess.run(
+def _get_exited_docker_services() -> set[str]:
+    manager = json.loads(subprocess.run(
         [
-            "docker", "ps", "-q",
-            "--filter", f"label=com.docker.compose.service={service_name}",
+            "docker", "container", "inspect", os.environ["HOSTNAME"],
         ],
         capture_output=True,
         text=True,
         check=True,
-    )
-    return bool(res.stdout.strip())
+    ).stdout)[0]
+    project = manager["Config"]["Labels"].get("com.docker.compose.project")
+    if not project:
+        raise RuntimeError("Could not determine the Docker Compose project")
+
+    container_ids = subprocess.run(
+        [
+            "docker", "ps", "-aq",
+            "--filter", f"label=com.docker.compose.project={project}",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip().split()
+    if not container_ids:
+        return set()
+
+    containers = json.loads(subprocess.run(
+        ["docker", "container", "inspect", *container_ids],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout)
+
+    exited_services = set()
+    for container in containers:
+        service_name = container["Config"]["Labels"].get("com.docker.compose.service")
+        status = container["State"]["Status"]
+        restart_policy = container["HostConfig"]["RestartPolicy"]["Name"]
+        if service_name and restart_policy == "always" and status == "exited":
+            exited_services.add(service_name)
+    return exited_services
 
 
 def _restart_docker_service(service_name: str, stop_only: bool = False, start_only: bool = False):
@@ -417,20 +448,44 @@ def monitor_disk_activity():
         time.sleep(2)
 
 
-def monitor_and_heal_docker_sidecars():
-    while not shutdown_event.is_set():
-        for sidecar_service in ("proxy", "devtool_proxy"):
+def recover_stopped_docker_services_on_reboot():
+    """Recover restartable services found stopped when sandbox_mgr starts.
+
+    After a host reboot, Docker may try to start Compose containers before its
+    Swarm overlay networks have been restored. ``restart: always`` does not
+    retry this container-start failure, so retry starting those stopped
+    services after the manager is running and the overlay networks are available.
+    """
+    try:
+        pending_services = _get_exited_docker_services()
+    except Exception as e:
+        print(f"Failed to discover stopped docker services: {e}")
+        return
+
+    # Docker starts here do not follow Compose dependency order. For example,
+    # proxy or devtool_proxy may fail until the container whose network
+    # namespace it shares has started, then succeed on the next retry round.
+    for attempt in range(1, DOCKER_SERVICE_HEAL_MAX_RETRIES + 1):
+        for docker_service in sorted(pending_services):
             try:
-                if not _is_docker_service_running(sidecar_service):
-                    _restart_docker_service(sidecar_service, start_only=True)
+                _restart_docker_service(docker_service, start_only=True)
+                pending_services.remove(docker_service)
             except Exception as e:
-                print(f"Failed to recover docker service {sidecar_service}: {e}")
-        shutdown_event.wait(5)
+                print(
+                    f"Failed to recover docker service {docker_service} "
+                    f"(attempt {attempt}/{DOCKER_SERVICE_HEAL_MAX_RETRIES}): {e}"
+                )
+
+        if not pending_services:
+            break
+        if shutdown_event.wait(DOCKER_SERVICE_HEAL_RETRY_SECONDS):
+            break
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    recover_stopped_docker_services_on_reboot()
 
     thread_activity = threading.Thread(target=monitor_disk_activity, daemon=True)
     thread_activity.start()
@@ -444,12 +499,6 @@ async def lifespan(app: FastAPI):
     thread_indexing = threading.Thread(target=monitor_indexing, daemon=True)
     thread_indexing.start()
 
-    thread_sidecars = threading.Thread(
-        target=monitor_and_heal_docker_sidecars,
-        daemon=True,
-    )
-    thread_sidecars.start()
-
     yield
     shutdown_event.set()
     if longrun_process and longrun_process.poll() is None:
@@ -458,7 +507,6 @@ async def lifespan(app: FastAPI):
     thread_disk_usage.join(timeout=5)
     thread_model_usage.join(timeout=5)
     thread_indexing.join(timeout=5)
-    thread_sidecars.join(timeout=5)
 
 
 ###########################
