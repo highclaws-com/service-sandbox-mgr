@@ -119,17 +119,21 @@ USAGE_REFRESH_POLL_SECONDS = 2
 USAGE_REFRESH_TIMESTAMP_EPSILON = 2
 
 
+########################################
+# Below are internal utility functions
+########################################
+
 # IMPORTANT: Public HighClaws control-plane APIs are behind Cloudflare, which
 # rejects urllib's default ``Python-urllib/*`` User-Agent with HTTP 403. All new
 # requests to those APIs must use this helper instead of calling urlopen
 # directly. Internal Docker-network and localhost requests do not need it.
-def open_control_plane_request(req: urllib.request.Request, timeout: int = 12):
+def _open_control_plane_request(req: urllib.request.Request, timeout: int = 12):
     req.add_header("User-Agent", "curl/8.2.1")
     req.add_header("Accept", "application/json")
     return urllib.request.urlopen(req, timeout=timeout)
 
 
-def chown_agent(path, recursive=False):
+def _chown_agent(path, recursive=False):
     if not recursive or not os.path.isdir(path):
         os.chown(path, AGENT_UID, AGENT_GID)
         return
@@ -138,7 +142,7 @@ def chown_agent(path, recursive=False):
         subprocess.run(["chown", "-R", f"{AGENT_UID}:{AGENT_GID}", path])
 
 
-def get_disk_usage(disk):
+def _get_disk_usage(disk):
     disk_path = os.path.join(DISKS_DIR, disk)
     try:
         inode = str(os.stat(disk_path).st_ino)
@@ -175,6 +179,116 @@ def get_disk_usage(disk):
     return None
 
 
+def _is_valid_disk_name(name: str) -> bool:
+    if len(name) < 1 or len(name) > 32:
+        return False
+    return bool(VALID_NAME_REGEX.match(name))
+
+
+def _check_jfs_mounted() -> bool:
+    try:
+        with open("/proc/mounts", "r") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 3:
+                    mount_point = parts[1]
+                    fstype = parts[2]
+                    if (mount_point == JFS_MNT) and ("juicefs" in fstype):
+                        return True
+    except Exception:
+        pass
+    return False
+
+
+def _get_crons_unread_total(include_paused: bool = True):
+    req = urllib.request.Request(
+        f"{EVENT_API_BASE_URL}/api/v1/crons/unread-total?include_paused={str(include_paused).lower()}",
+        headers={"Accept": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=EVENT_API_TIMEOUT_SECONDS) as response:
+        data = json.loads(response.read().decode())
+
+    return {"status": "ok", "total_unread": int(data.get("total_unread", 0) or 0)}
+
+
+def _is_docker_service_running(service_name: str) -> bool:
+    res = subprocess.run(
+        [
+            "docker", "ps", "-q",
+            "--filter", f"label=com.docker.compose.service={service_name}",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return bool(res.stdout.strip())
+
+
+def _restart_docker_service(service_name: str, stop_only: bool = False, start_only: bool = False):
+    action = "stop" if stop_only else ("start" if start_only else "restart")
+    print(f"{action.capitalize()}ing docker service: {service_name}")
+    try:
+        cmd_find = [
+            "docker", "ps", "-q", "-a",
+            "--filter", f"label=com.docker.compose.service={service_name}"
+        ]
+        res = subprocess.run(cmd_find, capture_output=True, text=True, check=True)
+        container_ids = res.stdout.strip().split()
+
+        if not container_ids:
+            err_msg = f"No containers found for service {service_name}!"
+            print(err_msg)
+            raise HTTPException(status_code=500, detail=err_msg)
+
+        for cid in container_ids:
+            cmd = ["docker", action, cid]
+            subprocess.run(cmd, check=True)
+            print(f"Successfully {action}ed container {cid} ({service_name}).")
+
+    except subprocess.CalledProcessError as e:
+        err_msg = f"Failed to {action} {service_name}: {e}"
+        print(err_msg)
+        raise HTTPException(status_code=500, detail=err_msg)
+
+
+def _get_browser_egress_connect():
+    res = subprocess.run(
+        ["docker", "ps", "-q", "--filter", "label=com.docker.compose.service=wireguard-server"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    container_id = res.stdout.strip().split()[0]
+    dump = subprocess.run(
+        ["docker", "exec", container_id, "wg", "show", "wg0", "dump"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+
+    # Example `wg show wg0 dump` output (tab-separated, without a header):
+    # LOCAL_PRIVATE_KEY  LOCAL_PUBLIC_KEY   51820  off
+    # REMOTE_PUBLIC_KEY (none)  198.51.100.8:51820  10.8.255.254/32  1720000000  1024  2048  25
+    wg_local_public_key = dump[0].split("\t")[1]
+    peer = None
+    for row in dump[1:]:
+        peer_fields = row.split("\t")
+        if peer_fields[3] == f"{BROWSER_EGRESS_WG_IP}/32":
+            peer = peer_fields
+            break
+
+    return container_id, {
+        "wg_local_public_key": wg_local_public_key,
+        "browser_egress_wg_ip": BROWSER_EGRESS_WG_IP,
+        "allowed_ips": "10.8.0.0/16",
+        "wg_remote_public_key": peer[0] if peer else None,
+        "latest_handshake": int(peer[4]) if peer else 0,
+    }
+
+
+###################################
+# Below are monitoring functions
+###################################
 def monitor_indexing():
     global search_status
 
@@ -219,7 +333,7 @@ def monitor_disk_usage():
 
                 # This JuiceFS metadata scan can itself emit accesslog events;
                 # record completion below so those events do not self-trigger forever.
-                if (usage_bytes_val := get_disk_usage(disk)) is not None:
+                if (usage_bytes_val := _get_disk_usage(disk)) is not None:
                     with usage_lock:
                         usage_bytes[disk] = usage_bytes_val
                 with last_usage_refresh_lock:
@@ -239,7 +353,7 @@ def monitor_model_usage():
     while not shutdown_event.is_set():
         try:
             req = urllib.request.Request(os.environ["MODEL_QUOTA_URL"])
-            with open_control_plane_request(req) as response:
+            with _open_control_plane_request(req) as response:
                 set_model_proxy_usage(
                     period_quota=json.loads(response.read())
                 )
@@ -292,7 +406,7 @@ def monitor_disk_activity():
                         timestamp = datetime.fromtimestamp(
                             time.time(), tz=timezone.utc
                         ).isoformat()
-                        if is_valid_disk_name(disk_name):
+                        if _is_valid_disk_name(disk_name):
                             with disk_access_lock:
                                 disk_accesses[disk_name] = timestamp
         except Exception:
@@ -301,19 +415,6 @@ def monitor_disk_activity():
             if longrun_process and longrun_process.poll() is None:
                 longrun_process.terminate()
         time.sleep(2)
-
-
-def _is_docker_service_running(service_name: str) -> bool:
-    res = subprocess.run(
-        [
-            "docker", "ps", "-q",
-            "--filter", f"label=com.docker.compose.service={service_name}",
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return bool(res.stdout.strip())
 
 
 def monitor_and_heal_docker_sidecars():
@@ -360,28 +461,10 @@ async def lifespan(app: FastAPI):
     thread_sidecars.join(timeout=5)
 
 
+###########################
+# Below are API handlers
+###########################
 app = FastAPI(lifespan=lifespan)
-
-
-def is_valid_disk_name(name: str) -> bool:
-    if len(name) < 1 or len(name) > 32:
-        return False
-    return bool(VALID_NAME_REGEX.match(name))
-
-
-def _check_jfs_mounted() -> bool:
-    try:
-        with open("/proc/mounts", "r") as f:
-            for line in f:
-                parts = line.split()
-                if len(parts) >= 3:
-                    mount_point = parts[1]
-                    fstype = parts[2]
-                    if (mount_point == JFS_MNT) and ("juicefs" in fstype):
-                        return True
-    except Exception:
-        pass
-    return False
 
 
 @app.get("/api/v1/ready")
@@ -444,7 +527,7 @@ def get_overview():
         overview["modelproxy"] = {"status": "error", "detail": str(e)}
 
     try:
-        overview["crons"] = get_crons_unread_total()
+        overview["crons"] = _get_crons_unread_total()
     except HTTPException as e:
         overview["crons"] = {"status": "error", "detail": e.detail}
     except Exception as e:
@@ -467,7 +550,7 @@ def list_disks():
     disks = []
     for item in os.listdir(DISKS_DIR):
         full_path = os.path.join(DISKS_DIR, item)
-        if os.path.isdir(full_path) and is_valid_disk_name(item):
+        if os.path.isdir(full_path) and _is_valid_disk_name(item):
             birth_marker = os.path.join(BIRTH_DIR, item)
             if os.path.exists(birth_marker):
                 birth_timestamp = os.path.getmtime(birth_marker)
@@ -501,7 +584,7 @@ def list_disks():
 
 @app.post("/api/v1/disk/{name}")
 def create_disk(name: str):
-    if not is_valid_disk_name(name):
+    if not _is_valid_disk_name(name):
         raise HTTPException(status_code=400, detail="Invalid disk name.")
 
     full_path = os.path.join(DISKS_DIR, name)
@@ -520,7 +603,7 @@ def create_disk(name: str):
     try:
         open(birth_marker, "a").close()
         os.makedirs(full_path)
-        chown_agent(full_path)
+        _chown_agent(full_path)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -529,7 +612,7 @@ def create_disk(name: str):
 
 @app.post("/api/v1/clone/{old}/{new}")
 def clone_disk(old: str, new: str):
-    if not is_valid_disk_name(old) or not is_valid_disk_name(new):
+    if not _is_valid_disk_name(old) or not _is_valid_disk_name(new):
         raise HTTPException(status_code=400, detail="Invalid disk name.")
 
     old_path = os.path.join(DISKS_DIR, old)
@@ -559,7 +642,7 @@ def clone_disk(old: str, new: str):
 
         birth_marker = os.path.join(BIRTH_DIR, new)
         open(birth_marker, "a").close()
-        chown_agent(new_path, recursive=False)
+        _chown_agent(new_path, recursive=False)
 
     except subprocess.CalledProcessError as e:
         raise HTTPException(status_code=500, detail=f"Clone failed: {e.stderr}")
@@ -571,7 +654,7 @@ def clone_disk(old: str, new: str):
 
 @app.post("/api/v1/rename/{old}/{new}")
 def rename_disk(old: str, new: str):
-    if not is_valid_disk_name(old) or not is_valid_disk_name(new):
+    if not _is_valid_disk_name(old) or not _is_valid_disk_name(new):
         raise HTTPException(status_code=400, detail="Invalid disk name.")
 
     old_path = os.path.join(DISKS_DIR, old)
@@ -597,7 +680,7 @@ def rename_disk(old: str, new: str):
 
 @app.delete("/api/v1/disk/{name}")
 def delete_disk(name: str):
-    if not is_valid_disk_name(name):
+    if not _is_valid_disk_name(name):
         raise HTTPException(status_code=400, detail="Invalid disk name.")
 
     target_path = os.path.join(DISKS_DIR, name)
@@ -685,17 +768,6 @@ def get_browser_tabs():
         raise HTTPException(status_code=500, detail=str(e))
 
 
-def get_crons_unread_total(include_paused: bool = True):
-    req = urllib.request.Request(
-        f"{EVENT_API_BASE_URL}/api/v1/crons/unread-total?include_paused={str(include_paused).lower()}",
-        headers={"Accept": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=EVENT_API_TIMEOUT_SECONDS) as response:
-        data = json.loads(response.read().decode())
-
-    return {"status": "ok", "total_unread": int(data.get("total_unread", 0) or 0)}
-
-
 @app.delete("/api/v1/browser/tabs")
 def close_browser_tabs():
     try:
@@ -739,7 +811,7 @@ def create_user_db(name: str):
     if not DB_PASSWORD:
         raise HTTPException(status_code=500, detail="Database credentials not configured in manager")
 
-    if not is_valid_disk_name(name):
+    if not _is_valid_disk_name(name):
         raise HTTPException(status_code=400, detail="Invalid database name.")
 
     db_name = f"db_{name}"
@@ -885,68 +957,6 @@ def list_db_and_tables():
         return {"status": "ok", "total": total, "items": items}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-
-
-def _restart_docker_service(service_name: str, stop_only: bool = False, start_only: bool = False):
-    action = "stop" if stop_only else ("start" if start_only else "restart")
-    print(f"{action.capitalize()}ing docker service: {service_name}")
-    try:
-        cmd_find = [
-            "docker", "ps", "-q", "-a",
-            "--filter", f"label=com.docker.compose.service={service_name}"
-        ]
-        res = subprocess.run(cmd_find, capture_output=True, text=True, check=True)
-        container_ids = res.stdout.strip().split()
-
-        if not container_ids:
-            err_msg = f"No containers found for service {service_name}!"
-            print(err_msg)
-            raise HTTPException(status_code=500, detail=err_msg)
-
-        for cid in container_ids:
-            cmd = ["docker", action, cid]
-            subprocess.run(cmd, check=True)
-            print(f"Successfully {action}ed container {cid} ({service_name}).")
-
-    except subprocess.CalledProcessError as e:
-        err_msg = f"Failed to {action} {service_name}: {e}"
-        print(err_msg)
-        raise HTTPException(status_code=500, detail=err_msg)
-
-
-def _get_browser_egress_connect():
-    res = subprocess.run(
-        ["docker", "ps", "-q", "--filter", "label=com.docker.compose.service=wireguard-server"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    container_id = res.stdout.strip().split()[0]
-    dump = subprocess.run(
-        ["docker", "exec", container_id, "wg", "show", "wg0", "dump"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.splitlines()
-
-    # Example `wg show wg0 dump` output (tab-separated, without a header):
-    # LOCAL_PRIVATE_KEY  LOCAL_PUBLIC_KEY   51820  off
-    # REMOTE_PUBLIC_KEY (none)  198.51.100.8:51820  10.8.255.254/32  1720000000  1024  2048  25
-    wg_local_public_key = dump[0].split("\t")[1]
-    peer = None
-    for row in dump[1:]:
-        peer_fields = row.split("\t")
-        if peer_fields[3] == f"{BROWSER_EGRESS_WG_IP}/32":
-            peer = peer_fields
-            break
-
-    return container_id, {
-        "wg_local_public_key": wg_local_public_key,
-        "browser_egress_wg_ip": BROWSER_EGRESS_WG_IP,
-        "allowed_ips": "10.8.0.0/16",
-        "wg_remote_public_key": peer[0] if peer else None,
-        "latest_handshake": int(peer[4]) if peer else 0,
-    }
 
 
 @app.get("/api/v1/browser/egress-connect")
@@ -1201,7 +1211,7 @@ def track_provision_job(api_prefix, job_id, jwt_cookie_name, jwt, timeout_second
         if jwt_cookie_name and jwt:
             req.add_header("Cookie", f"{jwt_cookie_name}={jwt}")
         try:
-            with open_control_plane_request(req) as response:
+            with _open_control_plane_request(req) as response:
                 body = response.read().decode("utf-8")
                 payload = json.loads(body) if body else {}
         except urllib.error.HTTPError as e:
@@ -1279,7 +1289,7 @@ def ready_loopback(rids):
     req.add_header("Cookie", f"{jwt_cookie_name}={jwt}")
     for i in range(30):
         try:
-            with open_control_plane_request(req) as response:
+            with _open_control_plane_request(req) as response:
                 body = response.read().decode("utf-8")
                 callback_payload = json.loads(body) if body else {}
                 print(f"Callback successful: {response.status}, payload: {callback_payload}")
@@ -1317,7 +1327,7 @@ def get_initial_model_rids() -> list:
 def init_disks():
     os.makedirs(DISKS_DIR, exist_ok=True)
     os.makedirs(BIRTH_DIR, exist_ok=True)
-    chown_agent(DISKS_DIR)
+    _chown_agent(DISKS_DIR)
 
     if not os.path.exists(os.path.join(DISKS_DIR, INIT_DISK_NAME)):
         create_disk(INIT_DISK_NAME)
@@ -1354,7 +1364,7 @@ def init_tutorial_disk(locale):
                 os.path.join(locale_src, item),
                 os.path.join(tutorial_dst, item)
             )
-        chown_agent(tutorial_dst, recursive=True)
+        _chown_agent(tutorial_dst, recursive=True)
 
     except Exception as e:
         print(f"Failed to clone tutorial: {e}")
