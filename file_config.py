@@ -12,6 +12,9 @@ HOST_MODEL_PROXY_DIR = os.environ.get("HOST_MODEL_PROXY_DIR", "/host_app/sandbox
 HOST_ENV_DEFAULT_DIR = os.environ.get("HOST_ENV_DEFAULT_DIR", "/host_app/sandbox_env_default")
 MODEL_PROXY_STATS_FILE = os.environ.get("MODEL_PROXY_STATS_FILE", "/mnt/clawshell/stats.json")
 MODEL_PROXY_USAGE_FILE = os.environ.get("MODEL_PROXY_USAGE_FILE", "/mnt/clawshell/usage.json")
+MODEL_BOOTSTRAP_MARKER = os.environ.get(
+    "MODEL_BOOTSTRAP_MARKER", "/mnt/clawshell/model_bootstrap_completed"
+)
 BROWSER_EGRESS_CONFIG_FILE = os.environ.get(
     "BROWSER_EGRESS_CONFIG_FILE", "/mnt/browser_egress/wg_ip"
 )
@@ -45,6 +48,13 @@ HERMES_PERSONA_PROMPT_SUFFIX = """
 * Hermes is the underlying runtime/tooling platform, not your persona or identity.
 * Your name is defined by the prompt above (if any). Users may rename you as they wish.
 """.strip()
+
+
+def _model_bootstrap_completed(completed=False):
+    if completed:
+        with open(MODEL_BOOTSTRAP_MARKER, "a"):
+            pass
+    return os.path.exists(MODEL_BOOTSTRAP_MARKER)
 
 
 def count_persona_prompt_words(prompt: str) -> int:

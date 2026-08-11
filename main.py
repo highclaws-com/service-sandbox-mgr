@@ -32,7 +32,8 @@ from file_config import (
     get_hermes_persona_prompt,
     update_hermes_persona_prompt,
     update_hermes_timezone,
-    get_hermes_timezone
+    get_hermes_timezone,
+    _model_bootstrap_completed,
 )
 
 # Database Configuration
@@ -1109,6 +1110,7 @@ def reload_models(rows: list[dict]):
     if not quota_used_up:
         _restart_docker_service("sandbox_model_proxy", start_only=True)
     _restart_docker_service("sandbox_env")
+    _model_bootstrap_completed(True)
 
     return {"status": "ok"}
 
@@ -1126,6 +1128,7 @@ def delete_models(restart: bool = Query(default=True)):
 
     if restart:
         _restart_docker_service("sandbox_env")
+        _model_bootstrap_completed(True)
     return {"status": "ok"}
 
 
@@ -1330,6 +1333,10 @@ def ready_loopback(rids):
     if uid == 1:
         url = f"{api_prefix}/api/v1/sandbox/rename/{provision_id}/__prebuilt__"
     else:
+        # The callback that completes model bootstrap depends on rids:
+        # - rids: POST /api/v1/reload/models
+        # - no rids: DELETE /api/v1/reload/models?restart=true
+        # Therefore, both callback handlers call _model_bootstrap_completed(True).
         rids_qs = "&".join(f"rids={r}" for r in rids)
         url = f"{api_prefix}/api/v1/sandbox/reload/{provision_id}?table=Models&{rids_qs}"
 
@@ -1444,15 +1451,18 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"Startup indexing trigger failed: {e}")
 
-    # Decide the initial model status before serving /overview, but defer the
-    # remote callback until the local API is reachable; that callback can cause
-    # the provision service to call back into /api/v1/reload/models.
     initial_model_rids = get_initial_model_rids()
-    models_initialization_status = "reloading" if initial_model_rids else "skipped"
-    threading.Thread(
-        target=ready_loopback,
-        args=(initial_model_rids,),
-        daemon=True
-    ).start()
+    if _model_bootstrap_completed():
+        models_initialization_status = "loaded" if get_configured_models() else "skipped"
+    else:
+        # Do not run this synchronously: ready_loopback() waits for Uvicorn's
+        # /ready endpoint before notifying the control plane, whose reload job
+        # calls back into this manager's /api/v1/reload/models endpoint.
+        models_initialization_status = "reloading" if initial_model_rids else "skipped"
+        threading.Thread(
+            target=ready_loopback,
+            args=(initial_model_rids,),
+            daemon=True
+        ).start()
 
     uvicorn.run(app, host="0.0.0.0", port=8000)
