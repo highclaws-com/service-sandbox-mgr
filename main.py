@@ -1053,6 +1053,7 @@ def update_browser_egress_switch():
     state = set_browser_egress(BROWSER_EGRESS_WG_IP)
     _restart_docker_service("proxy")
     _restart_docker_service("web_browser")
+    _restart_docker_service("devtool_proxy")
     return {"status": "ok", **state}
 
 
@@ -1061,6 +1062,7 @@ def delete_browser_egress_switch():
     state = set_browser_egress(None)
     _restart_docker_service("proxy")
     _restart_docker_service("web_browser")
+    _restart_docker_service("devtool_proxy")
     return {"status": "ok", **state}
 
 
