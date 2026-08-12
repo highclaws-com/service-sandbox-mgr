@@ -1201,6 +1201,7 @@ def reload_timezone(payload: dict = Body(...)):
         raise HTTPException(status_code=500, detail=str(e))
 
     _restart_docker_service("sandbox_env")
+    _restart_docker_service("web_browser")
     return {"status": "ok"}
 
 

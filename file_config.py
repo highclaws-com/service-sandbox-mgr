@@ -18,6 +18,9 @@ MODEL_BOOTSTRAP_MARKER = os.environ.get(
 BROWSER_EGRESS_CONFIG_FILE = os.environ.get(
     "BROWSER_EGRESS_CONFIG_FILE", "/mnt/browser_egress/wg_ip"
 )
+BROWSER_TIMEZONE_CONFIG_FILE = os.environ.get(
+    "BROWSER_TIMEZONE_CONFIG_FILE", "/mnt/browser_egress/timezone"
+)
 MODEL_PROXY_USAGE_SCHEMA = {
     "model": "",
     "usage": {},
@@ -396,3 +399,6 @@ def update_hermes_timezone(timezone_str: str):
 
     with open(HERMES_CONFIG_PATH, "w") as f:
         yaml.safe_dump(yaml_data, f, default_flow_style=False, sort_keys=False)
+
+    with open(BROWSER_TIMEZONE_CONFIG_FILE, "w", encoding="utf-8") as f:
+        f.write(f"{timezone_str}\n")
