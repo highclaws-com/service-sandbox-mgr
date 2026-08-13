@@ -11,6 +11,7 @@ import shutil
 import base64
 import urllib.request
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from fastapi import Body, FastAPI, HTTPException, Query
@@ -281,6 +282,54 @@ def _restart_docker_service(service_name: str, stop_only: bool = False, start_on
         err_msg = f"Failed to {action} {service_name}: {e}"
         print(err_msg)
         raise HTTPException(status_code=500, detail=err_msg)
+
+
+def _restart_supervisor_program(service_name: str, program_name: str):
+    print(f"Restarting supervisor program: {service_name}/{program_name}")
+    try:
+        res = subprocess.run(
+            [
+                "docker", "ps", "-q",
+                "--filter", f"label=com.docker.compose.service={service_name}",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        container_ids = res.stdout.strip().split()
+
+        if not container_ids:
+            err_msg = f"No running containers found for service {service_name}!"
+            print(err_msg)
+            raise HTTPException(status_code=500, detail=err_msg)
+
+        for cid in container_ids:
+            subprocess.run(
+                ["docker", "exec", cid, "supervisorctl", "restart", program_name],
+                check=True,
+            )
+            print(
+                f"Successfully restarted supervisor program {program_name} "
+                f"in container {cid} ({service_name})."
+            )
+
+    except subprocess.CalledProcessError as e:
+        err_msg = f"Failed to restart {service_name}/{program_name}: {e}"
+        print(err_msg)
+        raise HTTPException(status_code=500, detail=err_msg)
+
+
+def _run_concurrently(tasks):
+    if not tasks:
+        return
+
+    with ThreadPoolExecutor(max_workers=len(tasks)) as executor:
+        futures = [
+            executor.submit(task[0], *task[1:])
+            for task in tasks
+        ]
+        for future in futures:
+            future.result()
 
 
 def _get_browser_egress_connect():
@@ -1053,18 +1102,20 @@ def get_browser_egress_switch():
 @app.put("/api/v1/browser/egress-switch")
 def update_browser_egress_switch():
     state = set_browser_egress(BROWSER_EGRESS_WG_IP)
-    _restart_docker_service("proxy")
-    _restart_docker_service("web_browser")
-    _restart_docker_service("devtool_proxy")
+    _run_concurrently([
+        (_restart_docker_service, "proxy"),
+        (_restart_supervisor_program, "web_browser", "chromium"),
+    ])
     return {"status": "ok", **state}
 
 
 @app.delete("/api/v1/browser/egress-switch")
 def delete_browser_egress_switch():
     state = set_browser_egress(None)
-    _restart_docker_service("proxy")
-    _restart_docker_service("web_browser")
-    _restart_docker_service("devtool_proxy")
+    _run_concurrently([
+        (_restart_docker_service, "proxy"),
+        (_restart_supervisor_program, "web_browser", "chromium"),
+    ])
     return {"status": "ok", **state}
 
 
@@ -1202,8 +1253,13 @@ def reload_timezone(payload: dict = Body(...)):
         print(f"Failed to update timezone: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-    _restart_docker_service("sandbox_env")
-    _restart_docker_service("web_browser")
+    # Hermes and the browser consume the timezone files independently. Restart
+    # them concurrently, and keep the web_browser network namespace alive for
+    # devtool_proxy by restarting only the supervised browser process.
+    _run_concurrently([
+        (_restart_docker_service, "sandbox_env"),
+        (_restart_supervisor_program, "web_browser", "chromium"),
+    ])
     return {"status": "ok"}
 
 
