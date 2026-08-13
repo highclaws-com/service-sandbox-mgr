@@ -309,12 +309,18 @@ def _get_browser_egress_connect():
             peer = peer_fields
             break
 
+    healthy = bool(peer) and subprocess.run(
+        ["docker", "exec", container_id, "nc", "-z", "-w", "2", BROWSER_EGRESS_WG_IP, "1080"],
+        capture_output=True,
+    ).returncode == 0
+
     return container_id, {
         "wg_local_public_key": wg_local_public_key,
         "browser_egress_wg_ip": BROWSER_EGRESS_WG_IP,
         "allowed_ips": "10.8.0.0/16",
         "wg_remote_public_key": peer[0] if peer else None,
         "latest_handshake": int(peer[4]) if peer else 0,
+        "healthy": healthy,
     }
 
 
@@ -1010,12 +1016,8 @@ def list_db_and_tables():
 
 @app.get("/api/v1/browser/egress-connect")
 def get_browser_egress_connect():
-    container_id, state = _get_browser_egress_connect()
-    healthy = bool(state["wg_remote_public_key"]) and subprocess.run(
-        ["docker", "exec", container_id, "nc", "-z", "-w", "2", BROWSER_EGRESS_WG_IP, "1080"],
-        capture_output=True,
-    ).returncode == 0
-    return {"status": "ok", **state, "healthy": healthy}
+    _, state = _get_browser_egress_connect()
+    return {"status": "ok", **state}
 
 
 @app.post("/api/v1/browser/egress-connect")
