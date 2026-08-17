@@ -3,6 +3,7 @@ import json
 import math
 import os
 import re
+import urllib.request
 import yaml
 import tomlkit
 from fastapi import HTTPException
@@ -254,13 +255,34 @@ def set_model_proxy_usage(period_quota=None, switch_model=None):
         json.dump(model_usage, f, indent=2)
 
 
-def reload_hermes_yaml(model_id: str = "unset", virtual_key_name: str = "unset"):
+def lookup_model_context_len(provider, model_id):
+    if not provider or not model_id or model_id == "unset":
+        return None
+    try:
+        req = urllib.request.Request(
+            os.environ["MODEL_CONTEXT_URL"],
+            headers={"User-Agent": "curl/8.5.0"},
+        )
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            registry = json.loads(resp.read().decode("utf-8"))
+    except Exception as e:
+        print(f"[WARNING] model context unavailable: {e}")
+        return None
+    # "minimax/minimax-m2.5:free" -> "minimax-m2.5"
+    model_id = model_id.split(":", 1)[0].rsplit("/", 1)[-1]
+    return registry.get(provider, {}).get(model_id)
+
+
+def reload_hermes_yaml(model_id: str = "unset", virtual_key_name: str = "unset", provider: str = None):
     with open(HERMES_CONFIG_PATH, "r") as f:
         yaml_data = yaml.safe_load(f)
 
-    yaml_data["model"]["default"] = model_id
-    yaml_data["model"]["api_key"] = virtual_key_name
+    model_cfg = yaml_data.get("model") or {}
+    model_cfg["default"] = model_id
+    model_cfg["api_key"] = virtual_key_name
+    model_cfg["context_length"] = lookup_model_context_len(provider, model_id)
 
+    yaml_data["model"] = model_cfg
     with open(HERMES_CONFIG_PATH, "w") as f:
         yaml.safe_dump(yaml_data, f, default_flow_style=False, sort_keys=False)
 
@@ -346,12 +368,14 @@ def get_configured_models() -> list:
     try:
         with open(HERMES_CONFIG_PATH, "r") as f:
             yaml_data = yaml.safe_load(f)
-        api_key = yaml_data.get("model", {}).get("api_key", "")
-        model_id = yaml_data.get("model", {}).get("default", "unset")
+        model_cfg = yaml_data.get("model", {})
+        api_key = model_cfg.get("api_key", "")
+        model_id = model_cfg.get("default", "unset")
         model_name = model_id.split("/")[-1]
+        context_length = model_cfg.get("context_length")
         if api_key.startswith("vk-"):
             provider = api_key[3:] # extract provider string from key format convention!
-            return [{"provider": provider, "model_name": model_name}]
+            return [{"provider": provider, "model_name": model_name, "context_length": context_length}]
     except Exception:
         pass
     return []
