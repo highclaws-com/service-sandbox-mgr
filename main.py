@@ -1141,6 +1141,15 @@ def reload_models(rows: list[dict]):
         raise HTTPException(status_code=400, detail="Missing provider or model_id")
 
     try:
+        # Example cases
+        #
+        # A input: provider="openai-codex",
+        #          model_id="openai/gpt-5.6-luna", actual_key="<key>".
+        #   output: virtual_key_name="vk-openai-codex", actual_key="<key>".
+        #
+        # B input: provider="openai-codex",
+        #          model_id="gpt-5.6-luna", actual_key="vk-selfhost-<key>".
+        #   output: virtual_key_name="vk-selfhost", actual_key="<key>".
         virtual_key_name = f"vk-{provider}"
 
         if auth_method == "oauth_codex":
