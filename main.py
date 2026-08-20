@@ -1149,7 +1149,10 @@ def reload_models(rows: list[dict]):
             actual_key = key_obj.get("key") if isinstance(key_obj, dict) else None
             if not actual_key:
                 raise HTTPException(status_code=400, detail="Missing key inside key object")
-            reload_model_token(virtual_key_name, str(actual_key))
+            if actual_key.startswith("vk-selfhost-"):
+                virtual_key_name = "vk-selfhost"
+                actual_key = actual_key.removeprefix("vk-selfhost-")
+            reload_model_token(virtual_key_name, actual_key)
 
         reload_hermes_yaml(model_id, virtual_key_name, provider=provider)
     except Exception as e:
