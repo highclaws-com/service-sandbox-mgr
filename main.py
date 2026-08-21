@@ -26,8 +26,8 @@ from file_config import (
     reload_hermes_env,
     get_configured_models,
     get_configured_connector_providers,
-    get_model_proxy_usage,
-    set_model_proxy_usage,
+    get_model_proxy_history,
+    set_model_proxy_history,
     get_browser_egress,
     set_browser_egress,
     get_hermes_persona_prompt,
@@ -435,33 +435,6 @@ def monitor_disk_usage():
             time.sleep(30)
 
 
-def monitor_model_usage():
-    model_quota_used_up = None
-    while not shutdown_event.is_set():
-        try:
-            req = urllib.request.Request(os.environ["MODEL_QUOTA_URL"])
-            with _open_control_plane_request(req) as response:
-                set_model_proxy_usage(
-                    period_quota=json.loads(response.read())
-                )
-            quota_used_up = get_model_proxy_usage()["quota_used_up"]
-            if quota_used_up != model_quota_used_up:
-                _restart_docker_service(
-                    "sandbox_model_proxy",
-                    stop_only=quota_used_up,
-                    start_only=not quota_used_up,
-                )
-                model_quota_used_up = quota_used_up
-
-            for _ in range(30):
-                if shutdown_event.is_set():
-                    break
-                time.sleep(1)
-
-        except Exception:
-            time.sleep(1)
-
-
 def monitor_disk_activity():
     global longrun_process
     disks_inode = None
@@ -549,9 +522,6 @@ async def lifespan(app: FastAPI):
     thread_disk_usage = threading.Thread(target=monitor_disk_usage, daemon=True)
     thread_disk_usage.start()
 
-    thread_model_usage = threading.Thread(target=monitor_model_usage, daemon=True)
-    thread_model_usage.start()
-
     thread_indexing = threading.Thread(target=monitor_indexing, daemon=True)
     thread_indexing.start()
 
@@ -561,7 +531,6 @@ async def lifespan(app: FastAPI):
         longrun_process.terminate()
     thread_activity.join(timeout=5)
     thread_disk_usage.join(timeout=5)
-    thread_model_usage.join(timeout=5)
     thread_indexing.join(timeout=5)
 
 
@@ -624,7 +593,7 @@ def get_overview():
         overview["connectors"] = {"status": "error", "detail": str(e)}
 
     try:
-        overview["modelproxy"] = get_modelproxy_status()
+        overview["modelproxy"] = get_modelproxy_history()
     except HTTPException as e:
         overview["modelproxy"] = {"status": "error", "detail": e.detail}
     except Exception as e:
@@ -1157,12 +1126,10 @@ def reload_models(rows: list[dict]):
 
     # Stop proxy first so its final stats can be saved under the old model.
     _restart_docker_service("sandbox_model_proxy", stop_only=True)
-    set_model_proxy_usage(
+    set_model_proxy_history(
         switch_model=f'{row["provider"]}/{row["model_id"]}'
     )
-    quota_used_up = get_model_proxy_usage()["quota_used_up"]
-    if not quota_used_up:
-        _restart_docker_service("sandbox_model_proxy", start_only=True)
+    _restart_docker_service("sandbox_model_proxy", start_only=True)
     _restart_docker_service("sandbox_env")
     _model_bootstrap_completed(True)
 
@@ -1175,7 +1142,7 @@ def delete_models(restart: bool = Query(default=True)):
     try:
         reload_hermes_yaml()
         _restart_docker_service("sandbox_model_proxy", stop_only=True)
-        set_model_proxy_usage(switch_model="")
+        set_model_proxy_history(switch_model="")
     except Exception as e:
         print(f"Failed to delete model config: {e}")
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
@@ -1186,9 +1153,9 @@ def delete_models(restart: bool = Query(default=True)):
     return {"status": "ok"}
 
 
-@app.get("/api/v1/modelproxy/status")
-def get_modelproxy_status():
-    return {"status": "ok", **get_model_proxy_usage()}
+@app.get("/api/v1/modelproxy/history")
+def get_modelproxy_history():
+    return {"status": "ok", **get_model_proxy_history()}
 
 
 @app.get("/api/v1/reload/connectors")

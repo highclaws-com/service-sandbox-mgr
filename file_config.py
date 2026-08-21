@@ -1,6 +1,5 @@
 import ipaddress
 import json
-import math
 import os
 import re
 import urllib.request
@@ -12,7 +11,7 @@ HOST_SECRETS_DIR = os.environ.get("HOST_SECRETS_DIR", "/host_secrets")
 HOST_MODEL_PROXY_DIR = os.environ.get("HOST_MODEL_PROXY_DIR", "/host_app/sandbox_model_proxy")
 HOST_ENV_DEFAULT_DIR = os.environ.get("HOST_ENV_DEFAULT_DIR", "/host_app/sandbox_env_default")
 MODEL_PROXY_STATS_FILE = os.environ.get("MODEL_PROXY_STATS_FILE", "/mnt/clawshell/stats.json")
-MODEL_PROXY_USAGE_FILE = os.environ.get("MODEL_PROXY_USAGE_FILE", "/mnt/clawshell/usage.json")
+MODEL_PROXY_HISTORY_FILE = os.environ.get("MODEL_PROXY_HISTORY_FILE", "/mnt/clawshell/history.json")
 MODEL_BOOTSTRAP_MARKER = os.environ.get(
     "MODEL_BOOTSTRAP_MARKER", "/mnt/clawshell/model_bootstrap_completed"
 )
@@ -22,20 +21,12 @@ BROWSER_EGRESS_CONFIG_FILE = os.environ.get(
 BROWSER_TIMEZONE_CONFIG_FILE = os.environ.get(
     "BROWSER_TIMEZONE_CONFIG_FILE", "/mnt/browser_egress/timezone"
 )
-MODEL_PROXY_USAGE_SCHEMA = {
-    "model": "",
-    "usage": {},
+MODEL_PROXY_HISTORY_SCHEMA = {
+    "last_model": "",
+    "history": {},
     "last_stats": {
         "input_tokens": 0,
         "output_tokens": 0,
-    },
-    "period_quota": {
-        "usage_id": None,
-        "period_start": None,
-        "model_usage_reset_at": None,
-        "used_microdollars": 0,
-        "quota_microdollars": 0,
-        "pricing": {},
     },
 }
 CODEX_PATH = os.path.join(HOST_SECRETS_DIR, "codex.json")
@@ -157,102 +148,59 @@ def get_model_proxy_stats():
     return stats
 
 
-def get_model_proxy_usage():
+def get_model_proxy_history():
     stats = get_model_proxy_stats()
-    model_usage = MODEL_PROXY_USAGE_SCHEMA
-    if os.path.exists(MODEL_PROXY_USAGE_FILE):
-        with open(MODEL_PROXY_USAGE_FILE, "r") as f:
-            model_usage = json.load(f)
+    model_history = MODEL_PROXY_HISTORY_SCHEMA
+    if os.path.exists(MODEL_PROXY_HISTORY_FILE):
+        try:
+            with open(MODEL_PROXY_HISTORY_FILE, "r") as f:
+                model_history = json.load(f)
+        except (OSError, ValueError):
+            print(f"[WARNING] model history file unreadable, reset to default")
+            model_history = MODEL_PROXY_HISTORY_SCHEMA
 
-    # calculate model usage price and test if it is over used
-    model = model_usage["model"]
-    usage = model_usage["usage"]
-    pricing = model_usage["period_quota"]["pricing"]
-    if model:
-        previous_model_usage = usage.get(model, {})
-        usage[model] = {
-            "input_tokens": previous_model_usage.get("input_tokens", 0) + max(0,
+    # Per-model token counters for UI display only. Attribute the live
+    # counter delta (since the last model was installed) to the model.
+    last_model = model_history["last_model"]
+    history = model_history["history"]
+    if last_model:
+        last_model_history = history.get(last_model, {})
+        history[last_model] = {
+            "input_tokens": last_model_history.get("input_tokens", 0) + max(0,
                 stats["prompt_tokens_total"]
-                - model_usage["last_stats"]["input_tokens"]
+                - model_history["last_stats"]["input_tokens"]
             ),
-            "output_tokens": previous_model_usage.get("output_tokens", 0) + max(0,
+            "output_tokens": last_model_history.get("output_tokens", 0) + max(0,
                 stats["completion_tokens_total"]
-                - model_usage["last_stats"]["output_tokens"]
+                - model_history["last_stats"]["output_tokens"]
             ),
         }
-
-    # Prices are USD per 1M tokens, equal to microdollars per token.
-    used_microdollars = 0
-    for model, tokens in usage.items():
-        model_pricing = pricing.get(model) or pricing.get("_")
-        if not model_pricing:
-            continue
-        used_microdollars += (
-            tokens.get("input_tokens", 0) * model_pricing["input_price"]
-            + tokens.get("output_tokens", 0) * model_pricing["output_price"]
-        )
-    used_microdollars = math.ceil(used_microdollars)
-    quota_microdollars = model_usage["period_quota"].get("quota_microdollars", 0)
-    quota_used_up = (
-        bool(model) and used_microdollars > quota_microdollars
-    )
 
     return {
         **stats,
         "total_tokens_used": (
             stats["prompt_tokens_total"] + stats["completion_tokens_total"]
         ),
-        "usage_id": model_usage["period_quota"]["usage_id"],
-        "period_start": model_usage["period_quota"]["period_start"],
-        "model_usage_reset_at": model_usage["period_quota"].get(
-            "model_usage_reset_at"
-        ),
-        "used_microdollars": used_microdollars,
-        "quota_microdollars": quota_microdollars,
-        "quota_used_up": quota_used_up,
-        "usage": usage,
+        "history": history,
     }
 
 
-def set_model_proxy_usage(period_quota=None, switch_model=None):
-    model_usage = MODEL_PROXY_USAGE_SCHEMA
-    if os.path.exists(MODEL_PROXY_USAGE_FILE):
-        with open(MODEL_PROXY_USAGE_FILE, "r") as f:
-            model_usage = json.load(f)
+def set_model_proxy_history(switch_model):
+    # Reset per-model state for the new model.
+    model_history = {
+        "last_model": switch_model,
+        "history": get_model_proxy_history()["history"],
+        "last_stats": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+        },
+    }
+    with open(MODEL_PROXY_HISTORY_FILE, "w") as f:
+        json.dump(model_history, f, indent=2)
 
-    if period_quota:
-        if (
-            model_usage["period_quota"]["period_start"]
-            != period_quota["period_start"]
-            or model_usage["period_quota"].get("model_usage_reset_at")
-            != period_quota.get("model_usage_reset_at")
-        ):
-            stats = get_model_proxy_stats()
-            model_usage = {
-                **model_usage,
-                "usage": {},
-                "last_stats": {
-                    "input_tokens": stats["prompt_tokens_total"],
-                    "output_tokens": stats["completion_tokens_total"],
-                },
-            }
-        model_usage = model_usage | {"period_quota": period_quota}
-
-    if switch_model is not None:
-        model_usage = {
-            **model_usage,
-            "model": switch_model, # switch model
-            "usage": get_model_proxy_usage()["usage"],
-            "last_stats": {
-                "input_tokens": 0,
-                "output_tokens": 0,
-            },
-        }
-        if os.path.exists(MODEL_PROXY_STATS_FILE):
-            os.remove(MODEL_PROXY_STATS_FILE)
-
-    with open(MODEL_PROXY_USAGE_FILE, "w") as f:
-        json.dump(model_usage, f, indent=2)
+    # Reset clawshell's global counters.
+    if os.path.exists(MODEL_PROXY_STATS_FILE):
+        os.remove(MODEL_PROXY_STATS_FILE)
 
 
 def lookup_model_context_len(provider, model_id):
