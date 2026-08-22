@@ -21,7 +21,7 @@ from psycopg import sql
 
 from file_config import (
     reload_model_oauth_codex,
-    reload_model_token,
+    reload_model_proxy_keymap,
     reload_hermes_yaml,
     reload_hermes_env,
     get_configured_models,
@@ -1117,7 +1117,7 @@ def reload_models(rows: list[dict]):
             actual_key = key_obj.get("key") if isinstance(key_obj, dict) else None
             if not actual_key:
                 raise HTTPException(status_code=400, detail="Missing key inside key object")
-            reload_model_token(virtual_key_name, actual_key)
+            reload_model_proxy_keymap(virtual_key_name, actual_key)
 
         reload_hermes_yaml(model_id, virtual_key_name, provider=provider)
     except Exception as e:

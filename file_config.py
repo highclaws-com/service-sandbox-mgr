@@ -122,7 +122,7 @@ def reload_model_oauth_codex(key_obj: dict):
         json.dump(key_obj, f, indent=2)
 
 
-def reload_model_token(virtual_key_name: str, actual_key: str):
+def reload_model_proxy_keymap(virtual_key_name: str, actual_key: str):
     with open(CLAWSHELL_CONFIG_PATH, "r") as f:
         toml_data = tomlkit.load(f)
 
