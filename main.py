@@ -115,6 +115,7 @@ longrun_process = None
 
 models_initialization_status = "skipped"
 search_status = None
+model_quota_used_up = None
 
 JFS_INFO_TIMEOUT_SECONDS = 10
 USAGE_REFRESH_POLL_SECONDS = 2
@@ -435,6 +436,33 @@ def monitor_disk_usage():
             time.sleep(30)
 
 
+def monitor_model_quota():
+    global model_quota_used_up
+    while not shutdown_event.is_set():
+        try:
+            models = get_configured_models()
+            if not models or models[0]["provider"] != "highclaws":
+                shutdown_event.wait(30)
+                continue
+
+            request = urllib.request.Request(os.environ["MODEL_QUOTA_URL"])
+            with _open_control_plane_request(request) as response:
+                quota = json.loads(response.read())
+            quota_used_up = (
+                quota["used_microdollars"] > quota["quota_microdollars"]
+            )
+            if quota_used_up != model_quota_used_up:
+                _restart_docker_service(
+                    "sandbox_model_proxy",
+                    stop_only=quota_used_up,
+                    start_only=not quota_used_up,
+                )
+            model_quota_used_up = quota_used_up
+            shutdown_event.wait(30)
+        except Exception:
+            shutdown_event.wait(1)
+
+
 def monitor_disk_activity():
     global longrun_process
     disks_inode = None
@@ -522,6 +550,9 @@ async def lifespan(app: FastAPI):
     thread_disk_usage = threading.Thread(target=monitor_disk_usage, daemon=True)
     thread_disk_usage.start()
 
+    thread_model_quota = threading.Thread(target=monitor_model_quota, daemon=True)
+    thread_model_quota.start()
+
     thread_indexing = threading.Thread(target=monitor_indexing, daemon=True)
     thread_indexing.start()
 
@@ -531,6 +562,7 @@ async def lifespan(app: FastAPI):
         longrun_process.terminate()
     thread_activity.join(timeout=5)
     thread_disk_usage.join(timeout=5)
+    thread_model_quota.join(timeout=5)
     thread_indexing.join(timeout=5)
 
 
@@ -1129,7 +1161,9 @@ def reload_models(rows: list[dict]):
     set_model_proxy_history(
         switch_model=f'{row["provider"]}/{row["model_id"]}'
     )
-    _restart_docker_service("sandbox_model_proxy", start_only=True)
+    # Use "is not True" so an unknown quota state (None) remains fail-open.
+    if provider != "highclaws" or model_quota_used_up is not True:
+        _restart_docker_service("sandbox_model_proxy", start_only=True)
     _restart_docker_service("sandbox_env")
     _model_bootstrap_completed(True)
 
