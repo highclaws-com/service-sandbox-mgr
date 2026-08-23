@@ -1091,7 +1091,15 @@ def update_browser_egress_connect(payload: dict = Body(...)):
     except subprocess.CalledProcessError as e:
         raise HTTPException(status_code=400, detail=e.stderr or "Invalid public_key") from e
 
-    _, state = _get_browser_egress_connect()
+    # The peer is installed immediately, but its handshake and SOCKS listener
+    # can take a few seconds to become reachable on the first connection.
+    deadline = time.monotonic() + 8
+    while True:
+        _, state = _get_browser_egress_connect()
+        if state["healthy"] or time.monotonic() >= deadline:
+            break
+        time.sleep(0.5)
+
     return {"status": "ok", **state}
 
 
