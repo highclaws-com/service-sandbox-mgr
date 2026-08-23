@@ -221,6 +221,20 @@ def lookup_model_context_len(provider, model_id):
     return registry.get(provider, {}).get(model_id)
 
 
+def set_model_context_len(yaml_data, provider, model_id):
+    context_length = lookup_model_context_len(provider, model_id)
+
+    model_cfg = yaml_data.get("model") or {}
+    model_cfg["context_length"] = context_length
+    yaml_data["model"] = model_cfg
+
+    auxiliary_cfg = yaml_data.get("auxiliary") or {}
+    compression_cfg = auxiliary_cfg.get("compression") or {}
+    compression_cfg["context_length"] = context_length
+    auxiliary_cfg["compression"] = compression_cfg
+    yaml_data["auxiliary"] = auxiliary_cfg
+
+
 def reload_hermes_yaml(model_id: str = "unset", virtual_key_name: str = "unset", provider: str = None):
     with open(HERMES_CONFIG_PATH, "r") as f:
         yaml_data = yaml.safe_load(f)
@@ -228,9 +242,9 @@ def reload_hermes_yaml(model_id: str = "unset", virtual_key_name: str = "unset",
     model_cfg = yaml_data.get("model") or {}
     model_cfg["default"] = model_id
     model_cfg["api_key"] = virtual_key_name
-    model_cfg["context_length"] = lookup_model_context_len(provider, model_id)
-
     yaml_data["model"] = model_cfg
+    set_model_context_len(yaml_data, provider, model_id)
+
     with open(HERMES_CONFIG_PATH, "w") as f:
         yaml.safe_dump(yaml_data, f, default_flow_style=False, sort_keys=False)
 
