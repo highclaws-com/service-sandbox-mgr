@@ -1172,7 +1172,9 @@ def reload_models(rows: list[dict]):
     # Use "is not True" so an unknown quota state (None) remains fail-open.
     if provider != "highclaws" or model_quota_used_up is not True:
         _restart_docker_service("sandbox_model_proxy", start_only=True)
-    _restart_docker_service("sandbox_env")
+    # Hermes reloads model configuration and credentials on the next turn,
+    # so restarting the entire sandbox would only add downtime and interrupt
+    # unrelated user processes.
     _model_bootstrap_completed(True)
 
     return {"status": "ok"}
