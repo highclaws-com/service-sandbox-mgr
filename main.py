@@ -25,7 +25,7 @@ from file_config import (
     get_configured_models,
     get_configured_connector_providers,
     get_model_proxy_history,
-    set_model_proxy_history,
+    flush_model_proxy_history,
     get_browser_egress,
     set_browser_egress,
     get_hermes_persona_prompt,
@@ -34,7 +34,7 @@ from file_config import (
     get_hermes_timezone,
     get_hermes_profile_display_names,
     clone_hermes_profile_defaults,
-    _model_bootstrap_completed,
+    model_bootstrap_completed,
 )
 
 # Database Configuration
@@ -1122,7 +1122,9 @@ def get_models():
 @app.post("/api/v1/reload/models")
 def reload_models(rows: list[dict]):
     print(f"Received reload for models: {len(rows)} items")
-    profiles = list(get_hermes_profile_display_names())
+    profiles = get_hermes_profile_display_names()
+    rows = rows or [None] * len(profiles)
+
     if len(rows) != len(profiles):
         raise HTTPException(
             status_code=400,
@@ -1135,20 +1137,14 @@ def reload_models(rows: list[dict]):
         print(f"Failed to update config files: {e}")
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
 
-    # Flush proxy history for the previous model selection.
-    set_model_proxy_history(
-        switch_model=f'{rows[0]["provider"]}/{rows[0]["model_id"]}' if rows else ""
-    )
+    # Flush sandbox-global proxy stats shared across all profiles.
+    _restart_docker_service("sandbox_model_proxy", stop_only=True)
+    flush_model_proxy_history()
+    _restart_docker_service("sandbox_model_proxy", start_only=True)
 
-    _model_bootstrap_completed(True)
-    return {"status": "ok"}
-
-
-@app.delete("/api/v1/reload/models")
-def delete_models(restart: bool = Query(default=True)):
-    _model_bootstrap_completed(True)
-    if restart:
-        _restart_docker_service("sandbox_env")
+    # Notify the central swarm after either loading models or completing an
+    # empty-model reset; sandbox readiness does not require a configured model.
+    model_bootstrap_completed(True)
     return {"status": "ok"}
 
 
@@ -1314,7 +1310,6 @@ def slow_ready_test():
         try:
             with urllib.request.urlopen(local_url, timeout=2) as response:
                 if response.status == 200:
-                    delete_models(restart=True)
                     return True
         except Exception as e:
             print(f"Local API readiness check failed: {e}")
@@ -1402,10 +1397,6 @@ def ready_loopback(rids):
     if uid == 1:
         url = f"{api_prefix}/api/v1/sandbox/rename/{provision_id}/__prebuilt__"
     else:
-        # The callback that completes model bootstrap depends on rids:
-        # - rids: POST /api/v1/reload/models
-        # - no rids: DELETE /api/v1/reload/models?restart=true
-        # Therefore, both callback handlers call _model_bootstrap_completed(True).
         rids_qs = "&".join(f"rids={r}" for r in rids)
         url = (
             f"{api_prefix}/api/v1/sandbox/reload/{provision_id}"
@@ -1421,15 +1412,18 @@ def ready_loopback(rids):
                 callback_payload = json.loads(body) if body else {}
                 print(f"Callback successful: {response.status}, payload: {callback_payload}")
 
+                # A model callback returns a reload job whose reload_models()
+                # handler marks readiness. A prebuilt callback only renames the
+                # sandbox, so it has no job and must mark readiness here.
                 if reload_job_id := callback_payload.get("reload_job_id"):
                     if track_provision_job(api_prefix, reload_job_id, jwt_cookie_name, jwt):
                         models_initialization_status = "loaded"
                     else:
                         set_loopback_error(f"reload job failed or timed out: {reload_job_id}")
-                    return
-                if expect_model_reload := bool(rids):
-                    models_initialization_status = "loaded"
+                else:
+                    model_bootstrap_completed(True)
                 return
+
         except urllib.error.HTTPError as e:
             print(f"Callback HTTP error: {e.code}")
         except urllib.error.URLError as e:
@@ -1524,7 +1518,7 @@ if __name__ == "__main__":
         print(f"Startup indexing trigger failed: {e}")
 
     initial_model_rids = get_initial_model_rids()
-    if _model_bootstrap_completed():
+    if model_bootstrap_completed():
         models_initialization_status = "loaded" if get_configured_models() else "skipped"
     else:
         # Do not run this synchronously: ready_loopback() waits for Uvicorn's

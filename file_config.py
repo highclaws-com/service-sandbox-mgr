@@ -23,12 +23,8 @@ BROWSER_TIMEZONE_CONFIG_FILE = os.environ.get(
     "BROWSER_TIMEZONE_CONFIG_FILE", "/mnt/browser_egress/timezone"
 )
 MODEL_PROXY_HISTORY_SCHEMA = {
-    "last_model": "",
-    "history": {},
-    "last_stats": {
-        "input_tokens": 0,
-        "output_tokens": 0,
-    },
+    "input_tokens": 0,
+    "output_tokens": 0,
 }
 CODEX_PATH = os.path.join(HOST_SECRETS_DIR, "codex.json")
 CLAWSHELL_CONFIG_PATH = os.path.join(HOST_MODEL_PROXY_DIR, "clawshell.toml")
@@ -76,7 +72,7 @@ def clone_hermes_profile_defaults(profile: str, display_name: str):
         yaml.safe_dump({"display_name": display_name}, f, sort_keys=False)
 
 
-def _model_bootstrap_completed(completed=False):
+def model_bootstrap_completed(completed=False):
     if completed:
         with open(MODEL_BOOTSTRAP_MARKER, "a"):
             pass
@@ -181,53 +177,31 @@ def _get_model_proxy_stats():
 
 def get_model_proxy_history():
     stats = _get_model_proxy_stats()
-    model_history = MODEL_PROXY_HISTORY_SCHEMA
+    history = MODEL_PROXY_HISTORY_SCHEMA.copy()
     if os.path.exists(MODEL_PROXY_HISTORY_FILE):
         try:
             with open(MODEL_PROXY_HISTORY_FILE, "r") as f:
-                model_history = json.load(f)
+                history = json.load(f)
         except (OSError, ValueError):
             print(f"[WARNING] model history file unreadable, reset to default")
-            model_history = MODEL_PROXY_HISTORY_SCHEMA
+            history = MODEL_PROXY_HISTORY_SCHEMA.copy()
 
-    # Per-model token counters for UI display only. Attribute the live
-    # counter delta (since the last model was installed) to the model.
-    last_model = model_history["last_model"]
-    history = model_history["history"]
-    if last_model:
-        last_model_history = history.get(last_model, {})
-        history[last_model] = {
-            "input_tokens": last_model_history.get("input_tokens", 0) + max(0,
-                stats["prompt_tokens_total"]
-                - model_history["last_stats"]["input_tokens"]
-            ),
-            "output_tokens": last_model_history.get("output_tokens", 0) + max(0,
-                stats["completion_tokens_total"]
-                - model_history["last_stats"]["output_tokens"]
-            ),
-        }
+    history["input_tokens"] += stats["prompt_tokens_total"]
+    history["output_tokens"] += stats["completion_tokens_total"]
 
     return {
         **stats,
         "total_tokens_used": (
-            stats["prompt_tokens_total"] + stats["completion_tokens_total"]
+            history["input_tokens"] + history["output_tokens"]
         ),
         "history": history,
     }
 
 
-def set_model_proxy_history(switch_model):
-    # Reset per-model state for the new model.
-    model_history = {
-        "last_model": switch_model,
-        "history": get_model_proxy_history()["history"],
-        "last_stats": {
-            "input_tokens": 0,
-            "output_tokens": 0,
-        },
-    }
+def flush_model_proxy_history():
+    history = get_model_proxy_history()["history"]
     with open(MODEL_PROXY_HISTORY_FILE, "w") as f:
-        json.dump(model_history, f, indent=2)
+        json.dump(history, f, indent=2)
 
     # Reset clawshell's global counters.
     if os.path.exists(MODEL_PROXY_STATS_FILE):
@@ -287,11 +261,11 @@ def _reload_hermes_yaml(
 
 
 def reload_profile_configs(profile_models: list[tuple[str, dict]]):
-    # Calling without model arguments resets the profile's model to unset.
-    for profile in get_hermes_profile_display_names():
-        _reload_hermes_yaml(profile=profile)
-
     for profile, model in profile_models:
+        if model is None:
+            _reload_hermes_yaml(profile=profile)
+            continue
+
         provider = model["provider"]
         model_id = model["model_id"]
         auth_method = model.get("auth_method", "token")
