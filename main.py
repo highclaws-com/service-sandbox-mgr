@@ -1110,35 +1110,6 @@ def delete_browser_egress_switch():
     return {"status": "ok", **state}
 
 
-@app.post("/api/v1/reload/models")
-def reload_models(rows: list[dict]):
-    print(f"Received reload for models: {len(rows)} items")
-    profiles = get_hermes_profile_display_names()
-    rows = rows or [None] * len(profiles)
-
-    if len(rows) != len(profiles):
-        raise HTTPException(
-            status_code=400,
-            detail="Every agent must have a model",
-        )
-
-    try:
-        reload_profile_configs(list(zip(profiles, rows)))
-    except Exception as e:
-        print(f"Failed to update config files: {e}")
-        raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
-
-    # Flush sandbox-global proxy stats shared across all profiles.
-    _restart_docker_service("sandbox_model_proxy", stop_only=True)
-    flush_model_proxy_history()
-    _restart_docker_service("sandbox_model_proxy", start_only=True)
-
-    # Notify the central swarm after either loading models or completing an
-    # empty-model reset; sandbox readiness does not require a configured model.
-    model_bootstrap_completed(True)
-    return {"status": "ok"}
-
-
 @app.get("/api/v1/modelproxy/history")
 def get_modelproxy_history():
     return {"status": "ok", **get_model_proxy_history()}
@@ -1252,7 +1223,7 @@ def update_persona_prompt(prompt: str = Body(embed=True), profile: str = Query(d
     return {"status": "ok", **result}
 
 
-@app.get("/api/v1/agents")
+@app.get("/api/v1/reload/agents")
 def list_agents():
     profiles = get_hermes_profile_display_names()
     return {
@@ -1263,7 +1234,7 @@ def list_agents():
     }
 
 
-@app.put("/api/v1/agents")
+@app.put("/api/v1/reload/agents")
 def update_agents(agents: list[dict] = Body(embed=True)):
     if not agents or agents[0].get("id") != "default":
         raise HTTPException(status_code=400, detail="Default agent must be first")
@@ -1304,6 +1275,7 @@ def update_agents(agents: list[dict] = Body(embed=True)):
         for agent in agents
     }:
         _restart_docker_service("sandbox_env")
+    model_bootstrap_completed(True)
     return {"status": "ok"}
 
 
@@ -1418,9 +1390,9 @@ def ready_loopback(rids):
                 callback_payload = json.loads(body) if body else {}
                 print(f"Callback successful: {response.status}, payload: {callback_payload}")
 
-                # A model callback returns a reload job whose reload_models()
-                # handler marks readiness. A prebuilt callback only renames the
-                # sandbox, so it has no job and must mark readiness here.
+                # A model callback returns a reload job whose agents handler
+                # marks readiness. A prebuilt callback has no job, so it marks
+                # readiness here after the rename succeeds.
                 if reload_job_id := callback_payload.get("reload_job_id"):
                     if track_provision_job(api_prefix, reload_job_id, jwt_cookie_name, jwt):
                         models_initialization_status = "loaded"
@@ -1529,7 +1501,7 @@ if __name__ == "__main__":
     else:
         # Do not run this synchronously: ready_loopback() waits for Uvicorn's
         # /ready endpoint before notifying the control plane, whose reload job
-        # calls back into this manager's /api/v1/reload/models endpoint.
+        # calls back into this manager's /api/v1/reload/agents endpoint.
         models_initialization_status = "reloading" if initial_model_rids else "skipped"
         threading.Thread(
             target=ready_loopback,
