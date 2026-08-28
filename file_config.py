@@ -63,13 +63,17 @@ def get_hermes_profile_display_names() -> dict:
     return profiles
 
 
+def set_hermes_profile_display_name(profile: str, display_name: str | None):
+    with open(_get_hermes_path(profile, "profile.yaml"), "w", encoding="utf-8") as f:
+        yaml.safe_dump({"display_name": display_name}, f, sort_keys=False)
+
+
 def clone_hermes_profile_defaults(profile: str, display_name: str):
     shutil.copyfile(
         _get_hermes_path("default", "config.yaml"),
         _get_hermes_path(profile, "config.yaml"),
     )
-    with open(_get_hermes_path(profile, "profile.yaml"), "w", encoding="utf-8") as f:
-        yaml.safe_dump({"display_name": display_name}, f, sort_keys=False)
+    set_hermes_profile_display_name(profile, display_name)
 
 
 def model_bootstrap_completed(completed=False):

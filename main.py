@@ -33,6 +33,7 @@ from file_config import (
     update_hermes_timezone,
     get_hermes_timezone,
     get_hermes_profile_display_names,
+    set_hermes_profile_display_name,
     clone_hermes_profile_defaults,
     model_bootstrap_completed,
 )
@@ -1272,32 +1273,42 @@ def list_agents():
     }
 
 
-@app.post("/api/v1/agents")
-def create_agent(display_name: str = Body(embed=True)):
-    if len(get_hermes_profile_display_names()) - 1 >= MAX_CREW_AGENTS:
+@app.put("/api/v1/agents")
+def update_agents(agents: list[dict] = Body(embed=True)):
+    if not agents or agents[0].get("id") != "default":
+        raise HTTPException(status_code=400, detail="Default agent must be first")
+    if len(agents) > MAX_CREW_AGENTS:
         raise HTTPException(status_code=400, detail="Agent limit reached")
 
-    profile = f"agent-{secrets.token_hex(8)}"
     try:
-        _sandbox_env_exec(
-            "hermes", "profile", "create", profile,
-            "--no-alias", "--no-skills",
-        )
-        clone_hermes_profile_defaults(profile, display_name)
-    except subprocess.CalledProcessError as e:
-        raise HTTPException(
-            status_code=400, detail=e.stderr or e.stdout,
-        ) from e
+        old_profiles = get_hermes_profile_display_names()
+        for profile in old_profiles.keys() - {agent["id"] for agent in agents}:
+            _sandbox_env_exec("hermes", "profile", "delete", profile, "--yes")
+
+        for agent in agents:
+            profile = agent["id"]
+            display_name = agent.get("display_name")
+            if profile not in old_profiles:
+                _sandbox_env_exec(
+                    "hermes", "profile", "create", profile,
+                    "--no-alias", "--no-skills",
+                )
+                clone_hermes_profile_defaults(profile, display_name)
+            elif display_name is not None:
+                set_hermes_profile_display_name(profile, display_name)
+
+        reload_profile_configs([
+            (agent["id"], agent["model"])
+            for agent in agents
+        ])
+    except Exception as e:
+        print(f"Failed to update agents: {e}")
+        raise HTTPException(status_code=500, detail=f"Agent update failed: {e}")
+
+    _restart_docker_service("sandbox_model_proxy", stop_only=True)
+    flush_model_proxy_history()
+    _restart_docker_service("sandbox_model_proxy", start_only=True)
     _restart_docker_service("sandbox_env")
-    return {"status": "ok", "id": profile}
-
-
-@app.delete("/api/v1/agents/{profile}")
-def delete_agent(profile: str):
-    try:
-        _sandbox_env_exec("hermes", "profile", "delete", profile, "--yes")
-    except subprocess.CalledProcessError as e:
-        raise HTTPException(status_code=400, detail=e.stderr or e.stdout) from e
     return {"status": "ok"}
 
 
