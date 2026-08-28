@@ -20,9 +20,7 @@ import psycopg
 from psycopg import sql
 
 from file_config import (
-    reload_model_oauth_codex,
-    reload_model_proxy_keymap,
-    reload_hermes_yaml,
+    reload_profile_configs,
     reload_hermes_env,
     get_configured_models,
     get_configured_connector_providers,
@@ -34,6 +32,8 @@ from file_config import (
     update_hermes_persona_prompt,
     update_hermes_timezone,
     get_hermes_timezone,
+    get_hermes_profile_display_names,
+    clone_hermes_profile_defaults,
     _model_bootstrap_completed,
 )
 
@@ -86,6 +86,7 @@ AGENT_GID = int(os.environ.get("AGENT_GID", "1000"))
 
 # Unicode letters, numbers, underscores, spaces, and hyphens.
 VALID_NAME_REGEX = re.compile(r"^[\w -]+$")
+MAX_CREW_AGENTS = int(os.environ["MAX_CREW_AGENTS"])
 
 # Rsync
 RSYNC_SECRETS_FILE = os.environ["RSYNC_SECRETS_FILE"]
@@ -115,7 +116,6 @@ longrun_process = None
 
 models_initialization_status = "skipped"
 search_status = None
-model_quota_used_up = None
 
 JFS_INFO_TIMEOUT_SECONDS = 10
 USAGE_REFRESH_POLL_SECONDS = 2
@@ -285,6 +285,17 @@ def _restart_docker_service(service_name: str, stop_only: bool = False, start_on
         raise HTTPException(status_code=500, detail=err_msg)
 
 
+def _sandbox_env_exec(*args):
+    container_id = subprocess.run(
+        ["docker", "ps", "-q", "--filter", "label=com.docker.compose.service=sandbox_env"],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()[0]
+    return subprocess.run(
+        ["docker", "exec", "-u", "agent", container_id, *args],
+        capture_output=True, text=True, check=True,
+    )
+
+
 def _restart_supervisor_program(service_name: str, program_name: str):
     print(f"Restarting supervisor program: {service_name}/{program_name}")
     try:
@@ -436,33 +447,6 @@ def monitor_disk_usage():
             time.sleep(30)
 
 
-def monitor_model_quota():
-    global model_quota_used_up
-    while not shutdown_event.is_set():
-        try:
-            models = get_configured_models()
-            if not models or models[0]["provider"] != "highclaws":
-                shutdown_event.wait(30)
-                continue
-
-            request = urllib.request.Request(os.environ["MODEL_QUOTA_URL"])
-            with _open_control_plane_request(request) as response:
-                quota = json.loads(response.read())
-            quota_used_up = (
-                quota["used_microdollars"] > quota["quota_microdollars"]
-            )
-            if quota_used_up != model_quota_used_up:
-                _restart_docker_service(
-                    "sandbox_model_proxy",
-                    stop_only=quota_used_up,
-                    start_only=not quota_used_up,
-                )
-            model_quota_used_up = quota_used_up
-            shutdown_event.wait(30)
-        except Exception:
-            shutdown_event.wait(1)
-
-
 def monitor_disk_activity():
     global longrun_process
     disks_inode = None
@@ -550,8 +534,6 @@ async def lifespan(app: FastAPI):
     thread_disk_usage = threading.Thread(target=monitor_disk_usage, daemon=True)
     thread_disk_usage.start()
 
-    thread_model_quota = threading.Thread(target=monitor_model_quota, daemon=True)
-    thread_model_quota.start()
 
     thread_indexing = threading.Thread(target=monitor_indexing, daemon=True)
     thread_indexing.start()
@@ -562,7 +544,6 @@ async def lifespan(app: FastAPI):
         longrun_process.terminate()
     thread_activity.join(timeout=5)
     thread_disk_usage.join(timeout=5)
-    thread_model_quota.join(timeout=5)
     thread_indexing.join(timeout=5)
 
 
@@ -1130,70 +1111,44 @@ def delete_browser_egress_switch():
 
 @app.get("/api/v1/reload/models")
 def get_models():
-    items = get_configured_models()
+    items = [
+        {"profile": profile, **model}
+        for profile in get_hermes_profile_display_names()
+        for model in get_configured_models(profile)
+    ]
     return {"items": items}
 
 
 @app.post("/api/v1/reload/models")
 def reload_models(rows: list[dict]):
     print(f"Received reload for models: {len(rows)} items")
-    if not rows:
-        raise HTTPException(status_code=400, detail="Missing model payload")
-
-    row = rows[0]
-    provider = row.get("provider")
-    model_id = row.get("model_id")
-    auth_method = row.get("auth_method", "token")
-    key_obj = row.get("key", {})
-
-    if not all([provider, model_id]):
-        raise HTTPException(status_code=400, detail="Missing provider or model_id")
+    profiles = list(get_hermes_profile_display_names())
+    if len(rows) != len(profiles):
+        raise HTTPException(
+            status_code=400,
+            detail="Every agent must have a model",
+        )
 
     try:
-        virtual_key_name = f"vk-{provider}"
-        if auth_method == "oauth_codex":
-            reload_model_oauth_codex(key_obj)
-        else:
-            actual_key = key_obj.get("key") if isinstance(key_obj, dict) else None
-            if not actual_key:
-                raise HTTPException(status_code=400, detail="Missing key inside key object")
-            reload_model_proxy_keymap(virtual_key_name, actual_key)
-
-        reload_hermes_yaml(model_id, virtual_key_name, provider=provider)
+        reload_profile_configs(list(zip(profiles, rows)))
     except Exception as e:
         print(f"Failed to update config files: {e}")
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
 
-    # Stop proxy first so its final stats can be saved under the old model.
-    _restart_docker_service("sandbox_model_proxy", stop_only=True)
+    # Flush proxy history for the previous model selection.
     set_model_proxy_history(
-        switch_model=f'{row["provider"]}/{row["model_id"]}'
+        switch_model=f'{rows[0]["provider"]}/{rows[0]["model_id"]}' if rows else ""
     )
-    # Use "is not True" so an unknown quota state (None) remains fail-open.
-    if provider != "highclaws" or model_quota_used_up is not True:
-        _restart_docker_service("sandbox_model_proxy", start_only=True)
-    # Hermes reloads model configuration and credentials on the next turn,
-    # so restarting the entire sandbox would only add downtime and interrupt
-    # unrelated user processes.
-    _model_bootstrap_completed(True)
 
+    _model_bootstrap_completed(True)
     return {"status": "ok"}
 
 
 @app.delete("/api/v1/reload/models")
 def delete_models(restart: bool = Query(default=True)):
-    print("Received delete for models")
-    try:
-        reload_hermes_yaml()
-        _restart_docker_service("sandbox_model_proxy", stop_only=True)
-        set_model_proxy_history(switch_model="")
-    except Exception as e:
-        print(f"Failed to delete model config: {e}")
-        raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
-
+    _model_bootstrap_completed(True)
     if restart:
         _restart_docker_service("sandbox_env")
-        _model_bootstrap_completed(True)
     return {"status": "ok"}
 
 
@@ -1203,13 +1158,13 @@ def get_modelproxy_history():
 
 
 @app.get("/api/v1/reload/connectors")
-def get_connectors():
-    providers = get_configured_connector_providers()
+def get_connectors(profile: str = Query(default="default")):
+    providers = get_configured_connector_providers(profile)
     return {"providers": providers}
 
 
 @app.post("/api/v1/reload/connectors")
-def reload_connectors(rows: list[dict]):
+def reload_connectors(rows: list[dict], profile: str = Query(default="default")):
     print(f"Received reload for connectors: {len(rows)} items")
 
     try:
@@ -1219,9 +1174,12 @@ def reload_connectors(rows: list[dict]):
             key = row.get("key")
 
             if not all([provider, key]):
-                raise HTTPException(status_code=400, detail="Missing provider or connector key in one of the rows")
+                raise HTTPException(
+                    status_code=400,
+                    detail="Missing provider or connector key in one of the rows",
+                )
 
-            reload_hermes_env(provider, auth_method, key)
+            reload_hermes_env(provider, auth_method, key, profile=profile)
     except Exception as e:
         print(f"Failed to update connector config: {e}")
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
@@ -1231,11 +1189,11 @@ def reload_connectors(rows: list[dict]):
 
 
 @app.delete("/api/v1/reload/connectors")
-def delete_connectors(restart: bool = Query(default=True)):
+def delete_connectors(restart: bool = Query(default=True), profile: str = Query(default="default")):
     print("Received delete for connectors")
     try:
-        for provider in get_configured_connector_providers():
-            reload_hermes_env(provider, prefix="# ")
+        for provider in get_configured_connector_providers(profile):
+            reload_hermes_env(provider, prefix="# ", profile=profile)
     except Exception as e:
         print(f"Failed to delete connector config: {e}")
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
@@ -1285,9 +1243,9 @@ def reload_locale(payload: dict = Body(...)):
 
 
 @app.get("/api/v1/prompt/persona")
-def get_persona_prompt():
+def get_persona_prompt(profile: str = Query(default="default")):
     try:
-        return get_hermes_persona_prompt()
+        return get_hermes_persona_prompt(profile)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Persona prompt file not found")
     except Exception as e:
@@ -1295,9 +1253,9 @@ def get_persona_prompt():
 
 
 @app.put("/api/v1/prompt/persona")
-def update_persona_prompt(payload: dict = Body(...)):
+def update_persona_prompt(prompt: str = Body(embed=True), profile: str = Query(default="default")):
     try:
-        result = update_hermes_persona_prompt(str(payload.get("prompt", "")))
+        result = update_hermes_persona_prompt(prompt, profile)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -1305,6 +1263,46 @@ def update_persona_prompt(payload: dict = Body(...)):
 
     _restart_docker_service("sandbox_env")
     return {"status": "ok", **result}
+
+
+@app.get("/api/v1/agents")
+def list_agents():
+    profiles = get_hermes_profile_display_names()
+    return {
+        "items": [
+            {"id": profile, "display_name": name}
+            for profile, name in profiles.items()
+        ]
+    }
+
+
+@app.post("/api/v1/agents")
+def create_agent(display_name: str = Body(embed=True)):
+    if len(get_hermes_profile_display_names()) - 1 >= MAX_CREW_AGENTS:
+        raise HTTPException(status_code=400, detail="Agent limit reached")
+
+    profile = f"agent-{secrets.token_hex(8)}"
+    try:
+        _sandbox_env_exec(
+            "hermes", "profile", "create", profile,
+            "--no-alias", "--no-skills",
+        )
+        clone_hermes_profile_defaults(profile, display_name)
+    except subprocess.CalledProcessError as e:
+        raise HTTPException(
+            status_code=400, detail=e.stderr or e.stdout,
+        ) from e
+    _restart_docker_service("sandbox_env")
+    return {"status": "ok", "id": profile}
+
+
+@app.delete("/api/v1/agents/{profile}")
+def delete_agent(profile: str):
+    try:
+        _sandbox_env_exec("hermes", "profile", "delete", profile, "--yes")
+    except subprocess.CalledProcessError as e:
+        raise HTTPException(status_code=400, detail=e.stderr or e.stdout) from e
+    return {"status": "ok"}
 
 
 ##############################################
@@ -1409,7 +1407,10 @@ def ready_loopback(rids):
         # - no rids: DELETE /api/v1/reload/models?restart=true
         # Therefore, both callback handlers call _model_bootstrap_completed(True).
         rids_qs = "&".join(f"rids={r}" for r in rids)
-        url = f"{api_prefix}/api/v1/sandbox/reload/{provision_id}?table=Models&{rids_qs}"
+        url = (
+            f"{api_prefix}/api/v1/sandbox/reload/{provision_id}"
+            f"?table=Models&{rids_qs}"
+        )
 
     req = urllib.request.Request(url, method="POST")
     req.add_header("Cookie", f"{jwt_cookie_name}={jwt}")

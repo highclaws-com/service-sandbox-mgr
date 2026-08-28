@@ -2,6 +2,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import urllib.request
 import yaml
 import tomlkit
@@ -31,9 +32,9 @@ MODEL_PROXY_HISTORY_SCHEMA = {
 }
 CODEX_PATH = os.path.join(HOST_SECRETS_DIR, "codex.json")
 CLAWSHELL_CONFIG_PATH = os.path.join(HOST_MODEL_PROXY_DIR, "clawshell.toml")
-HERMES_CONFIG_PATH = os.path.join(HOST_ENV_DEFAULT_DIR, "hermes/config.yaml")
-HERMES_ENV_PATH = os.path.join(HOST_ENV_DEFAULT_DIR, "hermes/env")
-HERMES_SOUL_PATH = os.path.join(HOST_ENV_DEFAULT_DIR, "hermes/SOUL.md")
+HERMES_DIR = os.path.join(HOST_ENV_DEFAULT_DIR, "hermes")
+HERMES_PROFILES_DIR = os.path.join(HERMES_DIR, "profiles")
+PROFILE_NAME_REGEX = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 MAX_PERSONA_PROMPT_WORDS = 800
 WORD_REGEX = re.compile(
     r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]|[A-Za-z0-9_]+(?:[-'][A-Za-z0-9_]+)*"
@@ -45,6 +46,36 @@ HERMES_PERSONA_PROMPT_SUFFIX = """
 """.strip()
 
 
+def _get_hermes_path(profile: str, filename: str) -> str:
+    assert filename in {"config.yaml", ".env", "SOUL.md", "profile.yaml"}, filename
+    if not PROFILE_NAME_REGEX.fullmatch(profile):
+        raise ValueError("Invalid agent name")
+    if profile != "default":
+        return os.path.join(HERMES_PROFILES_DIR, profile, filename)
+    return os.path.join(HERMES_DIR, "env" if filename == ".env" else filename)
+
+
+def get_hermes_profile_display_names() -> dict:
+    profiles = {"default": None}
+    for profile in sorted(os.listdir(HERMES_PROFILES_DIR)):
+        profile_dir = os.path.join(HERMES_PROFILES_DIR, profile)
+        if not os.path.isdir(profile_dir):
+            continue
+        with open(_get_hermes_path(profile, "profile.yaml"), "r") as f:
+            meta = yaml.safe_load(f) or {}
+        profiles[profile] = meta.get("display_name")
+    return profiles
+
+
+def clone_hermes_profile_defaults(profile: str, display_name: str):
+    shutil.copyfile(
+        _get_hermes_path("default", "config.yaml"),
+        _get_hermes_path(profile, "config.yaml"),
+    )
+    with open(_get_hermes_path(profile, "profile.yaml"), "w", encoding="utf-8") as f:
+        yaml.safe_dump({"display_name": display_name}, f, sort_keys=False)
+
+
 def _model_bootstrap_completed(completed=False):
     if completed:
         with open(MODEL_BOOTSTRAP_MARKER, "a"):
@@ -52,7 +83,7 @@ def _model_bootstrap_completed(completed=False):
     return os.path.exists(MODEL_BOOTSTRAP_MARKER)
 
 
-def count_persona_prompt_words(prompt: str) -> int:
+def _count_persona_prompt_words(prompt: str) -> int:
     return len(WORD_REGEX.findall(prompt))
 
 
@@ -81,8 +112,8 @@ def set_browser_egress(wg_ip: str | None) -> dict:
     return get_browser_egress()
 
 
-def get_hermes_persona_prompt() -> dict:
-    with open(HERMES_SOUL_PATH, "r", encoding="utf-8") as f:
+def get_hermes_persona_prompt(profile: str = "default") -> dict:
+    with open(_get_hermes_path(profile, "SOUL.md"), "r", encoding="utf-8") as f:
         prompt = f.read()
 
     prompt = prompt.strip()
@@ -91,22 +122,22 @@ def get_hermes_persona_prompt() -> dict:
 
     return {
         "prompt": prompt,
-        "word_count": count_persona_prompt_words(prompt),
+        "word_count": _count_persona_prompt_words(prompt),
         "word_limit": MAX_PERSONA_PROMPT_WORDS,
     }
 
 
-def update_hermes_persona_prompt(prompt: str) -> dict:
+def update_hermes_persona_prompt(prompt: str, profile: str = "default") -> dict:
     prompt = prompt.strip()
     if not prompt:
         raise ValueError("Persona prompt cannot be empty")
 
-    word_count = count_persona_prompt_words(prompt)
+    word_count = _count_persona_prompt_words(prompt)
     if word_count > MAX_PERSONA_PROMPT_WORDS:
         raise ValueError("Persona prompt exceeds word limit")
 
     prompt = f"{prompt}\n\n{HERMES_PERSONA_PROMPT_SUFFIX}"
-    with open(HERMES_SOUL_PATH, "w", encoding="utf-8") as f:
+    with open(_get_hermes_path(profile, "SOUL.md"), "w", encoding="utf-8") as f:
         f.write(prompt)
         if not prompt.endswith("\n"):
             f.write("\n")
@@ -117,12 +148,12 @@ def update_hermes_persona_prompt(prompt: str) -> dict:
     }
 
 
-def reload_model_oauth_codex(key_obj: dict):
+def _reload_model_oauth_codex(key_obj: dict):
     with open(CODEX_PATH, "w") as f:
         json.dump(key_obj, f, indent=2)
 
 
-def reload_model_proxy_keymap(virtual_key_name: str, actual_key: str):
+def _reload_model_proxy_keymap(virtual_key_name: str, actual_key: str):
     with open(CLAWSHELL_CONFIG_PATH, "r") as f:
         toml_data = tomlkit.load(f)
 
@@ -136,7 +167,7 @@ def reload_model_proxy_keymap(virtual_key_name: str, actual_key: str):
         tomlkit.dump(toml_data, f)
 
 
-def get_model_proxy_stats():
+def _get_model_proxy_stats():
     stats = {
         "requests_total": 0,
         "prompt_tokens_total": 0,
@@ -149,7 +180,7 @@ def get_model_proxy_stats():
 
 
 def get_model_proxy_history():
-    stats = get_model_proxy_stats()
+    stats = _get_model_proxy_stats()
     model_history = MODEL_PROXY_HISTORY_SCHEMA
     if os.path.exists(MODEL_PROXY_HISTORY_FILE):
         try:
@@ -203,7 +234,7 @@ def set_model_proxy_history(switch_model):
         os.remove(MODEL_PROXY_STATS_FILE)
 
 
-def lookup_model_context_len(provider, model_id):
+def _lookup_model_context_len(provider, model_id):
     if not provider or not model_id or model_id == "unset":
         return None
     try:
@@ -221,8 +252,8 @@ def lookup_model_context_len(provider, model_id):
     return registry.get(provider, {}).get(model_id)
 
 
-def set_model_context_len(yaml_data, provider, model_id):
-    context_length = lookup_model_context_len(provider, model_id)
+def _set_model_context_len(yaml_data, provider, model_id):
+    context_length = _lookup_model_context_len(provider, model_id)
 
     model_cfg = yaml_data.get("model") or {}
     model_cfg["context_length"] = context_length
@@ -235,23 +266,58 @@ def set_model_context_len(yaml_data, provider, model_id):
     yaml_data["auxiliary"] = auxiliary_cfg
 
 
-def reload_hermes_yaml(model_id: str = "unset", virtual_key_name: str = "unset", provider: str = None):
-    with open(HERMES_CONFIG_PATH, "r") as f:
-        yaml_data = yaml.safe_load(f)
+def _reload_hermes_yaml(
+    model_id: str = "unset",
+    virtual_key_name: str = "unset",
+    provider: str = None,
+    profile: str = "default",
+):
+    path = _get_hermes_path(profile, "config.yaml")
+    with open(path, "r") as f:
+        yaml_data = yaml.safe_load(f) or {}
 
     model_cfg = yaml_data.get("model") or {}
     model_cfg["default"] = model_id
     model_cfg["api_key"] = virtual_key_name
     yaml_data["model"] = model_cfg
-    set_model_context_len(yaml_data, provider, model_id)
+    _set_model_context_len(yaml_data, provider, model_id)
 
-    with open(HERMES_CONFIG_PATH, "w") as f:
+    with open(path, "w") as f:
         yaml.safe_dump(yaml_data, f, default_flow_style=False, sort_keys=False)
 
 
-def reload_hermes_env(provider: str, auth_method: str = "token", key: dict = {}, prefix: str = ""):
-    with open(HERMES_ENV_PATH, "r") as f:
-        lines = f.readlines()
+def reload_profile_configs(profile_models: list[tuple[str, dict]]):
+    # Calling without model arguments resets the profile's model to unset.
+    for profile in get_hermes_profile_display_names():
+        _reload_hermes_yaml(profile=profile)
+
+    for profile, model in profile_models:
+        provider = model["provider"]
+        model_id = model["model_id"]
+        auth_method = model.get("auth_method", "token")
+        key_obj = model["key"]
+        virtual_key_name = f"vk-{provider}"
+        if auth_method == "oauth_codex":
+            _reload_model_oauth_codex(key_obj)
+        else:
+            _reload_model_proxy_keymap(virtual_key_name, key_obj["key"])
+
+        _reload_hermes_yaml(model_id, virtual_key_name, provider=provider, profile=profile)
+
+
+def reload_hermes_env(
+    provider: str,
+    auth_method: str = "token",
+    key: dict = {},
+    prefix: str = "",
+    profile: str = "default",
+):
+    env_path = _get_hermes_path(profile, ".env")
+    try:
+        with open(env_path, "r") as f:
+            lines = f.readlines()
+    except FileNotFoundError:
+        lines = []
 
     if provider == "Discord":
         env = {
@@ -322,13 +388,13 @@ def reload_hermes_env(provider: str, auth_method: str = "token", key: dict = {},
     lines = filtered_lines
     lines.extend(f"{prefix}{env_key}={value}\n" for env_key, value in env.items())
 
-    with open(HERMES_ENV_PATH, "w") as f:
+    with open(env_path, "w") as f:
         f.writelines(lines)
 
 
-def get_configured_models() -> list:
+def get_configured_models(profile: str = "default") -> list:
     try:
-        with open(HERMES_CONFIG_PATH, "r") as f:
+        with open(_get_hermes_path(profile, "config.yaml"), "r") as f:
             yaml_data = yaml.safe_load(f)
         model_cfg = yaml_data.get("model", {})
         api_key = model_cfg.get("api_key", "")
@@ -343,10 +409,10 @@ def get_configured_models() -> list:
     return []
 
 
-def get_configured_connector_providers() -> list:
+def get_configured_connector_providers(profile: str = "default") -> list:
     providers = []
     try:
-        with open(HERMES_ENV_PATH, "r") as f:
+        with open(_get_hermes_path(profile, ".env"), "r") as f:
             lines = f.readlines()
         for line in lines:
             if line.startswith("DISCORD_"):
@@ -366,8 +432,9 @@ def get_configured_connector_providers() -> list:
     return list(set(providers))
 
 
+# Timezone is shared by every agent in the sandbox.
 def get_hermes_timezone() -> dict:
-    with open(HERMES_CONFIG_PATH, "r") as f:
+    with open(_get_hermes_path("default", "config.yaml"), "r") as f:
         yaml_data = yaml.safe_load(f) or {}
 
     timezone_str = yaml_data.get("timezone") or ""
@@ -375,16 +442,18 @@ def get_hermes_timezone() -> dict:
 
 
 def update_hermes_timezone(timezone_str: str):
-    with open(HERMES_CONFIG_PATH, "r") as f:
-        yaml_data = yaml.safe_load(f)
+    for profile in get_hermes_profile_display_names():
+        path = _get_hermes_path(profile, "config.yaml")
+        with open(path, "r") as f:
+            yaml_data = yaml.safe_load(f) or {}
 
-    if timezone_str:
-        yaml_data["timezone"] = timezone_str
-    elif "timezone" in yaml_data:
-        del yaml_data["timezone"]
+        if timezone_str:
+            yaml_data["timezone"] = timezone_str
+        elif "timezone" in yaml_data:
+            del yaml_data["timezone"]
 
-    with open(HERMES_CONFIG_PATH, "w") as f:
-        yaml.safe_dump(yaml_data, f, default_flow_style=False, sort_keys=False)
+        with open(path, "w") as f:
+            yaml.safe_dump(yaml_data, f, default_flow_style=False, sort_keys=False)
 
     with open(BROWSER_TIMEZONE_CONFIG_FILE, "w", encoding="utf-8") as f:
         f.write(f"{timezone_str}\n")
