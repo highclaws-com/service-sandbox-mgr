@@ -1243,20 +1243,21 @@ def update_agents(agents: list[dict] = Body(embed=True)):
 
     try:
         old_profiles = get_hermes_profile_display_names()
-        for profile in old_profiles.keys() - {agent["id"] for agent in agents}:
-            _sandbox_env_exec("hermes", "profile", "delete", profile, "--yes")
-
         for agent in agents:
-            profile = agent["id"]
+            profile_id = agent["id"] or f"agent-{secrets.token_hex(8)}"
+            agent["id"] = profile_id
             display_name = agent.get("display_name")
-            if profile not in old_profiles:
+            if profile_id not in old_profiles:
                 _sandbox_env_exec(
-                    "hermes", "profile", "create", profile,
+                    "hermes", "profile", "create", profile_id,
                     "--no-alias", "--no-skills",
                 )
-                clone_hermes_profile_defaults(profile, display_name)
+                clone_hermes_profile_defaults(profile_id, display_name)
             elif display_name is not None:
-                set_hermes_profile_display_name(profile, display_name)
+                set_hermes_profile_display_name(profile_id, display_name)
+
+        for profile in old_profiles.keys() - {agent["id"] for agent in agents}:
+            _sandbox_env_exec("hermes", "profile", "delete", profile, "--yes")
 
         reload_profile_configs([
             (agent["id"], agent["model"])
