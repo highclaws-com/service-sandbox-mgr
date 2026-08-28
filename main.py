@@ -1110,16 +1110,6 @@ def delete_browser_egress_switch():
     return {"status": "ok", **state}
 
 
-@app.get("/api/v1/reload/models")
-def get_models():
-    items = [
-        {"profile": profile, **model}
-        for profile in get_hermes_profile_display_names()
-        for model in get_configured_models(profile)
-    ]
-    return {"items": items}
-
-
 @app.post("/api/v1/reload/models")
 def reload_models(rows: list[dict]):
     print(f"Received reload for models: {len(rows)} items")
@@ -1308,7 +1298,12 @@ def update_agents(agents: list[dict] = Body(embed=True)):
     _restart_docker_service("sandbox_model_proxy", stop_only=True)
     flush_model_proxy_history()
     _restart_docker_service("sandbox_model_proxy", start_only=True)
-    _restart_docker_service("sandbox_env")
+    # Profile changes require a gateway restart; model-only changes do not.
+    if set(old_profiles.items()) != {
+        (agent["id"], agent.get("display_name"))
+        for agent in agents
+    }:
+        _restart_docker_service("sandbox_env")
     return {"status": "ok"}
 
 
