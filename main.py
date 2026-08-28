@@ -1340,7 +1340,7 @@ def decode_jwt_uid(token):
         return None
 
 
-def ready_loopback(rids):
+def ready_loopback(agents):
     global models_initialization_status
 
     def set_loopback_error(msg):
@@ -1375,15 +1375,17 @@ def ready_loopback(rids):
 
     if uid == 1:
         url = f"{api_prefix}/api/v1/sandbox/rename/{provision_id}/__prebuilt__"
+        data = None
+        method = "POST"
     else:
-        rids_qs = "&".join(f"rids={r}" for r in rids)
-        url = (
-            f"{api_prefix}/api/v1/sandbox/reload/{provision_id}"
-            f"?table=Models&{rids_qs}"
-        )
+        url = f"{api_prefix}/api/v1/sandbox/agents/{provision_id}"
+        data = json.dumps({"agents": agents}).encode("utf-8")
+        method = "PUT"
 
-    req = urllib.request.Request(url, method="POST")
+    req = urllib.request.Request(url, data=data, method=method)
     req.add_header("Cookie", f"{jwt_cookie_name}={jwt}")
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
     for i in range(30):
         try:
             with _open_control_plane_request(req) as response:
@@ -1415,13 +1417,13 @@ def ready_loopback(rids):
     set_loopback_error("provision callback failed after too many retries")
 
 
-def get_initial_model_rids() -> list:
-    rids_raw = os.environ.get("SANDBOX_INIT_MODEL_RIDS")
+def get_initial_agents() -> list:
+    agents_raw = os.environ.get("SANDBOX_INIT_AGENTS")
     try:
-        rids = json.loads(rids_raw) if rids_raw else []
+        agents = json.loads(agents_raw) if agents_raw else []
     except (json.JSONDecodeError, TypeError):
-        rids = []
-    return rids if isinstance(rids, list) else []
+        agents = []
+    return agents if isinstance(agents, list) else []
 
 
 def init_disks():
@@ -1496,17 +1498,17 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"Startup indexing trigger failed: {e}")
 
-    initial_model_rids = get_initial_model_rids()
+    initial_agents = get_initial_agents()
     if model_bootstrap_completed():
         models_initialization_status = "loaded" if get_configured_models() else "skipped"
     else:
         # Do not run this synchronously: ready_loopback() waits for Uvicorn's
         # /ready endpoint before notifying the control plane, whose reload job
         # calls back into this manager's /api/v1/reload/agents endpoint.
-        models_initialization_status = "reloading" if initial_model_rids else "skipped"
+        models_initialization_status = "reloading" if initial_agents else "skipped"
         threading.Thread(
             target=ready_loopback,
-            args=(initial_model_rids,),
+            args=(initial_agents,),
             daemon=True
         ).start()
 
