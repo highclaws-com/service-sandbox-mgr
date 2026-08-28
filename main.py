@@ -1115,7 +1115,7 @@ def get_modelproxy_history():
     return {"status": "ok", **get_model_proxy_history()}
 
 
-@app.get("/api/v1/reload/connectors")
+@app.get("/api/v1/connectors")
 def get_connectors(profile: str = Query(default="default")):
     providers = get_configured_connector_providers(profile)
     return {"providers": providers}
@@ -1223,7 +1223,7 @@ def update_persona_prompt(prompt: str = Body(embed=True), profile: str = Query(d
     return {"status": "ok", **result}
 
 
-@app.get("/api/v1/reload/agents")
+@app.get("/api/v1/agents")
 def list_agents():
     profiles = get_hermes_profile_display_names()
     return {
