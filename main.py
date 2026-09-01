@@ -32,9 +32,9 @@ from file_config import (
     update_hermes_persona_prompt,
     update_hermes_timezone,
     get_hermes_timezone,
-    get_hermes_profile_display_names,
-    set_hermes_profile_display_name,
-    clone_hermes_profile_defaults,
+    get_hermes_agents,
+    set_hermes_agent,
+    copy_default_config_to_profile,
     model_bootstrap_completed,
 )
 
@@ -1225,13 +1225,7 @@ def update_persona_prompt(prompt: str = Body(embed=True), profile: str = Query(d
 
 @app.get("/api/v1/agents")
 def list_agents():
-    profiles = get_hermes_profile_display_names()
-    return {
-        "items": [
-            {"id": profile, "display_name": name}
-            for profile, name in profiles.items()
-        ]
-    }
+    return {"agents": get_hermes_agents()}
 
 
 @app.put("/api/v1/reload/agents")
@@ -1242,7 +1236,10 @@ def update_agents(agents: list[dict] = Body(embed=True)):
         raise HTTPException(status_code=400, detail="Agent limit reached")
 
     try:
-        old_profiles = get_hermes_profile_display_names()
+        old_profiles = {
+            agent["id"]: agent["display_name"]
+            for agent in get_hermes_agents()
+        }
         for agent in agents:
             profile_id = agent["id"] or f"agent-{secrets.token_hex(8)}"
             agent["id"] = profile_id
@@ -1252,9 +1249,8 @@ def update_agents(agents: list[dict] = Body(embed=True)):
                     "hermes", "profile", "create", profile_id,
                     "--no-alias", "--no-skills",
                 )
-                clone_hermes_profile_defaults(profile_id, display_name)
-            elif display_name is not None:
-                set_hermes_profile_display_name(profile_id, display_name)
+                copy_default_config_to_profile(profile_id)
+            set_hermes_agent(profile_id, display_name, agent.get("model_rid"))
 
         for profile in old_profiles.keys() - {agent["id"] for agent in agents}:
             _sandbox_env_exec("hermes", "profile", "delete", profile, "--yes")

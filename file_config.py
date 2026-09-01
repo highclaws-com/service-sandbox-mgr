@@ -51,29 +51,41 @@ def _get_hermes_path(profile: str, filename: str) -> str:
     return os.path.join(HERMES_DIR, "env" if filename == ".env" else filename)
 
 
-def get_hermes_profile_display_names() -> dict:
-    profiles = {"default": None}
+def get_hermes_agents() -> list[dict]:
+    profiles = ["default"]
     for profile in sorted(os.listdir(HERMES_PROFILES_DIR)):
         profile_dir = os.path.join(HERMES_PROFILES_DIR, profile)
-        if not os.path.isdir(profile_dir):
-            continue
-        with open(_get_hermes_path(profile, "profile.yaml"), "r") as f:
-            meta = yaml.safe_load(f) or {}
-        profiles[profile] = meta.get("display_name")
-    return profiles
+        if os.path.isdir(profile_dir):
+            profiles.append(profile)
+
+    agents = []
+    for profile in profiles:
+        try:
+            with open(_get_hermes_path(profile, "profile.yaml"), "r") as f:
+                meta = yaml.safe_load(f) or {}
+        except FileNotFoundError:
+            meta = {}
+        agents.append({
+            "id": profile,
+            "display_name": meta.get("display_name"),
+            "model_rid": meta.get("model_rid"),
+        })
+    return agents
 
 
-def set_hermes_profile_display_name(profile: str, display_name: str | None):
+def set_hermes_agent(profile: str, display_name: str | None, model_rid: int | None):
     with open(_get_hermes_path(profile, "profile.yaml"), "w", encoding="utf-8") as f:
-        yaml.safe_dump({"display_name": display_name}, f, sort_keys=False)
+        yaml.safe_dump({
+            "display_name": display_name,
+            "model_rid": model_rid,
+        }, f, sort_keys=False)
 
 
-def clone_hermes_profile_defaults(profile: str, display_name: str):
+def copy_default_config_to_profile(profile: str):
     shutil.copyfile(
         _get_hermes_path("default", "config.yaml"),
         _get_hermes_path(profile, "config.yaml"),
     )
-    set_hermes_profile_display_name(profile, display_name)
 
 
 def model_bootstrap_completed(completed=False):
@@ -420,7 +432,7 @@ def get_hermes_timezone() -> dict:
 
 
 def update_hermes_timezone(timezone_str: str):
-    for profile in get_hermes_profile_display_names():
+    for profile in (agent["id"] for agent in get_hermes_agents()):
         path = _get_hermes_path(profile, "config.yaml")
         with open(path, "r") as f:
             yaml_data = yaml.safe_load(f) or {}
