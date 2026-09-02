@@ -13,8 +13,10 @@ HOST_MODEL_PROXY_DIR = os.environ.get("HOST_MODEL_PROXY_DIR", "/host_app/sandbox
 HOST_ENV_DEFAULT_DIR = os.environ.get("HOST_ENV_DEFAULT_DIR", "/host_app/sandbox_env_default")
 MODEL_PROXY_STATS_FILE = os.environ.get("MODEL_PROXY_STATS_FILE", "/mnt/clawshell/stats.json")
 MODEL_PROXY_HISTORY_FILE = os.environ.get("MODEL_PROXY_HISTORY_FILE", "/mnt/clawshell/history.json")
-MODEL_BOOTSTRAP_MARKER = os.environ.get(
-    "MODEL_BOOTSTRAP_MARKER", "/mnt/clawshell/model_bootstrap_completed"
+# Records whether the provision callback has ever completed successfully.
+PROVISION_CALLBACK_MARKER = os.environ.get(
+    "PROVISION_CALLBACK_MARKER",
+    "/mnt/clawshell/provision_callback_completed",
 )
 BROWSER_EGRESS_CONFIG_FILE = os.environ.get(
     "BROWSER_EGRESS_CONFIG_FILE", "/mnt/browser_egress/wg_ip"
@@ -106,11 +108,11 @@ def copy_default_config_to_profile(profile: str):
     )
 
 
-def model_bootstrap_completed(completed=False):
+def provision_callback_completed(completed=False):
     if completed:
-        with open(MODEL_BOOTSTRAP_MARKER, "a"):
+        with open(PROVISION_CALLBACK_MARKER, "a"):
             pass
-    return os.path.exists(MODEL_BOOTSTRAP_MARKER)
+    return os.path.exists(PROVISION_CALLBACK_MARKER)
 
 
 def _count_persona_prompt_words(prompt: str) -> int:

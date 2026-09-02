@@ -34,7 +34,7 @@ from file_config import (
     get_hermes_agents,
     set_hermes_agent,
     copy_default_config_to_profile,
-    model_bootstrap_completed,
+    provision_callback_completed,
 )
 
 # Database Configuration
@@ -114,7 +114,8 @@ last_usage_refresh_lock = threading.Lock()
 shutdown_event = threading.Event()
 longrun_process = None
 
-agents_runtime_status = "skipped"
+# Records whether the provision callback failed in the current process and why.
+provision_callback_error = None
 search_status = None
 
 JFS_INFO_TIMEOUT_SECONDS = 10
@@ -127,6 +128,13 @@ DOCKER_SERVICE_HEAL_RETRY_SECONDS = 5
 ########################################
 # Below are internal utility functions
 ########################################
+def _get_provision_callback_status():
+    if provision_callback_error:
+        return {"status": "error", "detail": provision_callback_error}
+    if provision_callback_completed():
+        return {"status": "completed"}
+    return {"status": "in_progress"}
+
 
 # IMPORTANT: Public HighClaws control-plane APIs are behind Cloudflare, which
 # rejects urllib's default ``Python-urllib/*`` User-Agent with HTTP 403. All new
@@ -587,14 +595,13 @@ def get_overview():
         overview["db"] = {"status": "error", "detail": str(e)}
 
     try:
-        overview["agents"] = {
-            "status": agents_runtime_status,
-            "items": get_hermes_agents(),
-        }
+        overview["agents"] = {"items": get_hermes_agents()}
     except HTTPException as e:
         overview["agents"] = {"status": "error", "detail": e.detail}
     except Exception as e:
         overview["agents"] = {"status": "error", "detail": str(e)}
+
+    overview["initialization"] = _get_provision_callback_status()
 
     if search_status:
         overview["search"] = search_status
@@ -1274,7 +1281,6 @@ def update_agents(agents: list[dict] = Body(embed=True)):
         for agent in agents
     }:
         _restart_docker_service("sandbox_env")
-    model_bootstrap_completed(True)
     return {"status": "ok"}
 
 
@@ -1339,12 +1345,12 @@ def decode_jwt_uid(token):
 
 
 def ready_loopback(agents):
-    global agents_runtime_status
+    global provision_callback_error
 
     def set_loopback_error(msg):
-        global agents_runtime_status
+        global provision_callback_error
         print(f"Initial agent loopback failed: {msg}")
-        agents_runtime_status = "loopback_error"
+        provision_callback_error = msg
 
     if not slow_ready_test():
         set_loopback_error("local API did not become ready for too long")
@@ -1395,13 +1401,10 @@ def ready_loopback(agents):
                 # marks readiness. A prebuilt callback has no job, so it marks
                 # readiness here after the rename succeeds.
                 if reload_job_id := callback_payload.get("reload_job_id"):
-                    if track_provision_job(api_prefix, reload_job_id, jwt_cookie_name, jwt):
-                        agents_runtime_status = "loaded"
-                    else:
+                    if not track_provision_job(api_prefix, reload_job_id, jwt_cookie_name, jwt):
                         set_loopback_error(f"reload job failed or timed out: {reload_job_id}")
-                else:
-                    model_bootstrap_completed(True)
-                    agents_runtime_status = "loaded"
+                        return
+                provision_callback_completed(True)
                 return
 
         except urllib.error.HTTPError as e:
@@ -1497,17 +1500,13 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"Startup indexing trigger failed: {e}")
 
-    initial_agents = get_initial_agents()
-    if model_bootstrap_completed():
-        agents_runtime_status = "loaded"
-    else:
+    if not provision_callback_completed():
         # Do not run this synchronously: ready_loopback() waits for Uvicorn's
         # /ready endpoint before notifying the control plane, whose reload job
         # calls back into this manager's /api/v1/reload/agents endpoint.
-        agents_runtime_status = "reloading" if initial_agents else "skipped"
         threading.Thread(
             target=ready_loopback,
-            args=(initial_agents,),
+            args=(get_initial_agents(),),
             daemon=True
         ).start()
 
