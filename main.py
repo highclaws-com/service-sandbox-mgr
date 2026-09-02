@@ -22,7 +22,6 @@ from psycopg import sql
 from file_config import (
     reload_profile_configs,
     reload_hermes_env,
-    get_configured_models,
     get_configured_connector_providers,
     get_model_proxy_history,
     flush_model_proxy_history,
@@ -115,7 +114,7 @@ last_usage_refresh_lock = threading.Lock()
 shutdown_event = threading.Event()
 longrun_process = None
 
-models_initialization_status = "skipped"
+agents_runtime_status = "skipped"
 search_status = None
 
 JFS_INFO_TIMEOUT_SECONDS = 10
@@ -588,11 +587,14 @@ def get_overview():
         overview["db"] = {"status": "error", "detail": str(e)}
 
     try:
-        overview["models"] = {"status": models_initialization_status, "items": get_configured_models()}
+        overview["agents"] = {
+            "status": agents_runtime_status,
+            "items": get_hermes_agents(),
+        }
     except HTTPException as e:
-        overview["models"] = {"status": "error", "detail": e.detail}
+        overview["agents"] = {"status": "error", "detail": e.detail}
     except Exception as e:
-        overview["models"] = {"status": "error", "detail": str(e)}
+        overview["agents"] = {"status": "error", "detail": str(e)}
 
     if search_status:
         overview["search"] = search_status
@@ -1337,12 +1339,12 @@ def decode_jwt_uid(token):
 
 
 def ready_loopback(agents):
-    global models_initialization_status
+    global agents_runtime_status
 
     def set_loopback_error(msg):
-        global models_initialization_status
-        print(f"Initial model loopback failed: {msg}")
-        models_initialization_status = "loopback_error"
+        global agents_runtime_status
+        print(f"Initial agent loopback failed: {msg}")
+        agents_runtime_status = "loopback_error"
 
     if not slow_ready_test():
         set_loopback_error("local API did not become ready for too long")
@@ -1389,16 +1391,17 @@ def ready_loopback(agents):
                 callback_payload = json.loads(body) if body else {}
                 print(f"Callback successful: {response.status}, payload: {callback_payload}")
 
-                # A model callback returns a reload job whose agents handler
+                # An agent callback returns a reload job whose agents handler
                 # marks readiness. A prebuilt callback has no job, so it marks
                 # readiness here after the rename succeeds.
                 if reload_job_id := callback_payload.get("reload_job_id"):
                     if track_provision_job(api_prefix, reload_job_id, jwt_cookie_name, jwt):
-                        models_initialization_status = "loaded"
+                        agents_runtime_status = "loaded"
                     else:
                         set_loopback_error(f"reload job failed or timed out: {reload_job_id}")
                 else:
                     model_bootstrap_completed(True)
+                    agents_runtime_status = "loaded"
                 return
 
         except urllib.error.HTTPError as e:
@@ -1496,12 +1499,12 @@ if __name__ == "__main__":
 
     initial_agents = get_initial_agents()
     if model_bootstrap_completed():
-        models_initialization_status = "loaded" if get_configured_models() else "skipped"
+        agents_runtime_status = "loaded"
     else:
         # Do not run this synchronously: ready_loopback() waits for Uvicorn's
         # /ready endpoint before notifying the control plane, whose reload job
         # calls back into this manager's /api/v1/reload/agents endpoint.
-        models_initialization_status = "reloading" if initial_agents else "skipped"
+        agents_runtime_status = "reloading" if initial_agents else "skipped"
         threading.Thread(
             target=ready_loopback,
             args=(initial_agents,),

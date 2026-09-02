@@ -51,6 +51,23 @@ def _get_hermes_path(profile: str, filename: str) -> str:
     return os.path.join(HERMES_DIR, "env" if filename == ".env" else filename)
 
 
+def _get_hermes_agent_model(profile: str) -> dict | None:
+    # A profile's config.yaml contains its active model, alongside other Hermes
+    # settings: model: {default: openai/gpt-5, api_key: vk-profile-default,
+    # source_provider: openrouter}
+    with open(_get_hermes_path(profile, "config.yaml"), "r") as f:
+        model_cfg = (yaml.safe_load(f) or {}).get("model", {})
+
+    model_id = model_cfg.get("default", "unset")
+    if model_id == "unset":
+        return None
+    return {
+        "provider": model_cfg.get("source_provider"),
+        "model_id": model_id,
+        "context_length": model_cfg.get("context_length"),
+    }
+
+
 def get_hermes_agents() -> list[dict]:
     profiles = ["default"]
     for profile in sorted(os.listdir(HERMES_PROFILES_DIR)):
@@ -69,6 +86,7 @@ def get_hermes_agents() -> list[dict]:
             "id": profile,
             "display_name": meta.get("display_name"),
             "model_rid": meta.get("model_rid"),
+            "model": _get_hermes_agent_model(profile),
         })
     return agents
 
@@ -293,6 +311,12 @@ def _reload_hermes_yaml(
     model_cfg = yaml_data.get("model") or {}
     model_cfg["default"] = model_id
     model_cfg["api_key"] = virtual_key_name
+    # Hermes uses "custom" for the proxy, so retain the upstream provider for
+    # agent metadata.
+    if provider:
+        model_cfg["source_provider"] = provider
+    else:
+        model_cfg.pop("source_provider", None)
     yaml_data["model"] = model_cfg
     _set_model_context_len(yaml_data, provider, model_id)
 
@@ -405,23 +429,6 @@ def reload_hermes_env(
 
     with open(env_path, "w") as f:
         f.writelines(lines)
-
-
-def get_configured_models(profile: str = "default") -> list:
-    try:
-        with open(_get_hermes_path(profile, "config.yaml"), "r") as f:
-            yaml_data = yaml.safe_load(f)
-        model_cfg = yaml_data.get("model", {})
-        api_key = model_cfg.get("api_key", "")
-        model_id = model_cfg.get("default", "unset")
-        model_name = model_id.split("/")[-1]
-        context_length = model_cfg.get("context_length")
-        if api_key.startswith("vk-"):
-            provider = api_key[3:] # extract provider string from key format convention!
-            return [{"provider": provider, "model_name": model_name, "context_length": context_length}]
-    except Exception:
-        pass
-    return []
 
 
 def get_configured_connector_providers(profile: str = "default") -> list:
