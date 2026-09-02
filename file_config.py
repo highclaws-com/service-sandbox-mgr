@@ -165,15 +165,39 @@ def _reload_model_oauth_codex(key_obj: dict):
         json.dump(key_obj, f, indent=2)
 
 
-def _reload_model_proxy_keymap(virtual_key_name: str, actual_key: str):
+def _rebuild_profile_model_proxy_keys(profile_models: list[tuple[str, dict]]):
     with open(CLAWSHELL_CONFIG_PATH, "r") as f:
         toml_data = tomlkit.load(f)
 
-    # Look for the matching virtual_key in keys array
-    for key_cfg in toml_data.get("keys", []):
-        if key_cfg.get("virtual_key") == virtual_key_name:
-            key_cfg["real_key"] = actual_key
-            break
+    keys = toml_data.get("keys", [])
+
+    # Remove old profile keys before rebuilding the current set.
+    keys[:] = [
+        key_cfg for key_cfg in keys
+        if not key_cfg.get("virtual_key", "").startswith("vk-profile-")
+    ]
+
+    # Index provider routing from the remaining static templates.
+    provider_templates = {
+        key_cfg.get("virtual_key"): key_cfg.get("provider")
+        for key_cfg in keys
+    }
+
+    for profile, model in profile_models:
+        if model is None or model.get("auth_method", "token") == "oauth_codex":
+            continue
+        provider = model["provider"]
+        proxy_provider = provider_templates.get(f"vk-{provider}")
+        if proxy_provider is None:
+            raise ValueError(f"Missing Clawshell provider template: {provider}")
+
+        # Give each profile its own virtual key so credentials cannot overwrite
+        # each other when multiple profiles use the same provider.
+        key_cfg = tomlkit.table()
+        key_cfg.add("virtual_key", f"vk-profile-{profile}")
+        key_cfg.add("real_key", model["key"]["key"])
+        key_cfg.add("provider", proxy_provider)
+        keys.append(key_cfg)
 
     with open(CLAWSHELL_CONFIG_PATH, "w") as f:
         tomlkit.dump(toml_data, f)
@@ -277,6 +301,7 @@ def _reload_hermes_yaml(
 
 
 def reload_profile_configs(profile_models: list[tuple[str, dict]]):
+    _rebuild_profile_model_proxy_keys(profile_models)
     for profile, model in profile_models:
         if model is None:
             _reload_hermes_yaml(profile=profile)
@@ -286,11 +311,11 @@ def reload_profile_configs(profile_models: list[tuple[str, dict]]):
         model_id = model["model_id"]
         auth_method = model.get("auth_method", "token")
         key_obj = model["key"]
-        virtual_key_name = f"vk-{provider}"
         if auth_method == "oauth_codex":
+            virtual_key_name = f"vk-{provider}"
             _reload_model_oauth_codex(key_obj)
         else:
-            _reload_model_proxy_keymap(virtual_key_name, key_obj["key"])
+            virtual_key_name = f"vk-profile-{profile}"
 
         _reload_hermes_yaml(model_id, virtual_key_name, provider=provider, profile=profile)
 
