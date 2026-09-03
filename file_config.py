@@ -187,15 +187,10 @@ def _reload_model_oauth_codex(key_obj: dict):
 
 def _rebuild_profile_model_proxy_keys(profile_models: list[tuple[str, dict]]):
     with open(CLAWSHELL_CONFIG_PATH, "r") as f:
-        toml_data = tomlkit.load(f)
+        content = f.read()
 
+    toml_data = tomlkit.loads(content)
     keys = toml_data.get("keys", [])
-
-    # Remove old profile keys before rebuilding the current set.
-    keys[:] = [
-        key_cfg for key_cfg in keys
-        if not key_cfg.get("virtual_key", "").startswith("vk-profile-")
-    ]
 
     # Index provider routing from the remaining static templates.
     provider_templates = {
@@ -203,9 +198,14 @@ def _rebuild_profile_model_proxy_keys(profile_models: list[tuple[str, dict]]):
         for key_cfg in keys
     }
 
+    begin = "# BEGIN PROFILE KEYS\n"
+    end = "# END PROFILE KEYS\n"
+
+    profile_blocks = []
     for profile, model in profile_models:
         if model is None or model.get("auth_method", "token") == "oauth_codex":
             continue
+
         provider = model["provider"]
         proxy_provider = provider_templates.get(f"vk-{provider}")
         if proxy_provider is None:
@@ -213,14 +213,19 @@ def _rebuild_profile_model_proxy_keys(profile_models: list[tuple[str, dict]]):
 
         # Give each profile its own virtual key so credentials cannot overwrite
         # each other when multiple profiles use the same provider.
-        key_cfg = tomlkit.table()
-        key_cfg.add("virtual_key", f"vk-profile-{profile}")
-        key_cfg.add("real_key", model["key"]["key"])
-        key_cfg.add("provider", proxy_provider)
-        keys.append(key_cfg)
+        profile_blocks.append(
+            f"[[keys]]\n"
+            f'virtual_key = "vk-profile-{profile}"\n'
+            f'real_key = "{model["key"]["key"]}"\n'
+            f'provider = "{proxy_provider}"\n\n'
+        )
+
+    before, rest = content.split(begin, 1)
+    _, after = rest.split(end, 1)
+    content = before + begin + "".join(profile_blocks) + end + after
 
     with open(CLAWSHELL_CONFIG_PATH, "w") as f:
-        tomlkit.dump(toml_data, f)
+        f.write(content)
 
 
 def _get_model_proxy_stats():
