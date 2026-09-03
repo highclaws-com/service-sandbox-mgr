@@ -1392,6 +1392,7 @@ def ready_loopback(agents):
         req.add_header("Content-Type", "application/json")
     for i in range(30):
         try:
+            print('[callback]', req)
             with _open_control_plane_request(req) as response:
                 body = response.read().decode("utf-8")
                 callback_payload = json.loads(body) if body else {}
