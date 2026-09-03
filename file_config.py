@@ -37,10 +37,12 @@ MAX_PERSONA_PROMPT_WORDS = 800
 WORD_REGEX = re.compile(
     r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]|[A-Za-z0-9_]+(?:[-'][A-Za-z0-9_]+)*"
 )
+
+HERMES_PERSONA_NAME_PREFIX = "Your initial profile name is: "
 HERMES_PERSONA_PROMPT_SUFFIX = """
 **Important**:
 * Hermes is the underlying runtime/tooling platform, not your persona or identity.
-* Your name is defined by the prompt above (if any). Users may rename you as they wish.
+* Your name is defined by the prompt above (if you see two, the last one takes effect).
 """.strip()
 
 
@@ -51,6 +53,17 @@ def _get_hermes_path(profile: str, filename: str) -> str:
     if profile != "default":
         return os.path.join(HERMES_PROFILES_DIR, profile, filename)
     return os.path.join(HERMES_DIR, "env" if filename == ".env" else filename)
+
+
+def _get_hermes_agent_name(profile: str) -> str | None:
+    profile_yaml = _get_hermes_path(profile, "profile.yaml")
+    if os.path.exists(profile_yaml):
+        try:
+            with open(profile_yaml, "r", encoding="utf-8") as f:
+                return (yaml.safe_load(f) or {}).get("display_name")
+        except Exception:
+            pass
+    return None
 
 
 def _get_hermes_agent_model(profile: str) -> dict | None:
@@ -99,6 +112,20 @@ def set_hermes_agent(profile: str, display_name: str | None, model_rid: int | No
             "display_name": display_name,
             "model_rid": model_rid,
         }, f, sort_keys=False)
+
+    soul_path = _get_hermes_path(profile, "SOUL.md")
+    if os.path.exists(soul_path):
+        with open(soul_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        if content.startswith(HERMES_PERSONA_NAME_PREFIX):
+            content = content.split("\n", 1)[-1].lstrip()
+
+        if display_name:
+            content = f"{HERMES_PERSONA_NAME_PREFIX}{display_name}\n\n{content}"
+
+        with open(soul_path, "w", encoding="utf-8") as f:
+            f.write(content)
 
 
 def copy_default_config_to_profile(profile: str):
@@ -152,6 +179,9 @@ def get_hermes_persona_prompt(profile: str = "default") -> dict:
     with open(_get_hermes_path(profile, "SOUL.md"), "r", encoding="utf-8") as f:
         prompt = f.read()
 
+    if prompt.startswith(HERMES_PERSONA_NAME_PREFIX):
+        prompt = prompt.split("\n", 1)[-1].lstrip()
+
     prompt = prompt.strip()
     if prompt.endswith(HERMES_PERSONA_PROMPT_SUFFIX):
         prompt = prompt[:-len(HERMES_PERSONA_PROMPT_SUFFIX)].strip()
@@ -173,6 +203,9 @@ def update_hermes_persona_prompt(prompt: str, profile: str = "default") -> dict:
         raise ValueError("Persona prompt exceeds word limit")
 
     prompt = f"{prompt}\n\n{HERMES_PERSONA_PROMPT_SUFFIX}"
+    if display_name := _get_hermes_agent_name(profile):
+        prompt = f"{HERMES_PERSONA_NAME_PREFIX}{display_name}\n\n{prompt}"
+
     with open(_get_hermes_path(profile, "SOUL.md"), "w", encoding="utf-8") as f:
         f.write(prompt)
         if not prompt.endswith("\n"):
