@@ -1273,15 +1273,23 @@ def update_agents(agents: list[dict] = Body(embed=True)):
         print(f"Failed to update agents: {e}")
         raise HTTPException(status_code=500, detail=f"Agent update failed: {e}")
 
+    # flush model proxy token stats and restart it to reload new credentials
     _restart_docker_service("sandbox_model_proxy", stop_only=True)
     flush_model_proxy_history()
     _restart_docker_service("sandbox_model_proxy", start_only=True)
+
+    # If the initial callback failed, the file marker (provision_callback_completed)
+    # is missing. A sandbox_env restart after creating multiple profiles would
+    # then delete every non-default profile, and leave only the default profile.
+    provision_callback_completed(True)
+
     # Profile changes require a gateway restart; model-only changes do not.
     if set(old_profiles.items()) != {
         (agent["id"], agent.get("display_name"))
         for agent in agents
     }:
         _restart_docker_service("sandbox_env")
+
     return {"status": "ok"}
 
 
