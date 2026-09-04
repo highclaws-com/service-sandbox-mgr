@@ -1289,14 +1289,14 @@ def update_agents(agents: list[dict] = Body(embed=True)):
 # Below are initialization process functions
 ##############################################
 def slow_ready_test():
-    local_url = "http://127.0.0.1:8000/api/v1/ready"
+    gateway_url = "http://gateway/mgr/api/v1/ready"
     for _ in range(30):
         try:
-            with urllib.request.urlopen(local_url, timeout=2) as response:
+            with urllib.request.urlopen(gateway_url, timeout=2) as response:
                 if response.status == 200:
                     return True
         except Exception as e:
-            print(f"Local API readiness check failed: {e}")
+            print(f"Gateway API readiness check failed: {e}")
         time.sleep(3)
     return False
 
