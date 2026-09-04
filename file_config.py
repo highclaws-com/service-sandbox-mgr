@@ -461,6 +461,10 @@ def reload_hermes_env(
     else:
         raise NotImplementedError(f"provider '{provider}' not implemented yet.")
 
+    # Profiles have separate .env files; allow bound IM users directly so
+    # Hermes never enters its pairing flow for connector messages.
+    env["GATEWAY_ALLOW_ALL_USERS"] = "true"
+
     env_keys = set(env.keys())
     filtered_lines = []
     for line in lines:
