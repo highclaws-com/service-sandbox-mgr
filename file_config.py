@@ -16,7 +16,7 @@ MODEL_PROXY_HISTORY_FILE = os.environ.get("MODEL_PROXY_HISTORY_FILE", "/mnt/claw
 # Records whether the provision callback has ever completed successfully.
 PROVISION_CALLBACK_MARKER = os.environ.get(
     "PROVISION_CALLBACK_MARKER",
-    "/mnt/clawshell/provision_callback_completed",
+    "/mnt/jfs/supervisor/provision_callback_completed",
 )
 BROWSER_EGRESS_CONFIG_FILE = os.environ.get(
     "BROWSER_EGRESS_CONFIG_FILE", "/mnt/browser_egress/wg_ip"
