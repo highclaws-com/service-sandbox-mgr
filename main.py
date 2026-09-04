@@ -132,6 +132,7 @@ def _get_provision_callback_status():
     if provision_callback_error:
         return {"status": "error", "detail": provision_callback_error}
     if provision_callback_completed():
+        # so this may be a rebooted state
         return {"status": "completed"}
     return {"status": "in_progress"}
 
@@ -1502,6 +1503,14 @@ if __name__ == "__main__":
         print(f"Startup indexing trigger failed: {e}")
 
     if not provision_callback_completed():
+        # remove pre-exising hermes profiles, if any. (such as a local test env)
+        for agent in get_hermes_agents():
+            if agent["id"] != "default":
+                _sandbox_env_exec(
+                    "hermes", "profile", "delete", agent["id"], "--yes"
+                )
+        set_hermes_agent("default", None, None)
+
         # Do not run this synchronously: ready_loopback() waits for Uvicorn's
         # /ready endpoint before notifying the control plane, whose reload job
         # calls back into this manager's /api/v1/reload/agents endpoint.
