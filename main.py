@@ -610,7 +610,10 @@ def get_overview():
         overview["search"] = {}
 
     try:
-        overview["connectors"] = {"providers": get_configured_connector_providers()}
+        providers = set()
+        for agent in get_hermes_agents():
+            providers.update(get_configured_connector_providers(agent["id"]))
+        overview["connectors"] = {"providers": sorted(providers)}
     except HTTPException as e:
         overview["connectors"] = {"status": "error", "detail": e.detail}
     except Exception as e:
