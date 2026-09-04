@@ -86,7 +86,7 @@ AGENT_GID = int(os.environ.get("AGENT_GID", "1000"))
 
 # Unicode letters, numbers, underscores, spaces, and hyphens.
 VALID_NAME_REGEX = re.compile(r"^[\w -]+$")
-MAX_CREW_AGENTS = int(os.environ["MAX_CREW_AGENTS"])
+MAX_SANDBOX_AGENTS = int(os.environ["MAX_SANDBOX_AGENTS"])
 
 # Rsync
 RSYNC_SECRETS_FILE = os.environ["RSYNC_SECRETS_FILE"]
@@ -1241,7 +1241,7 @@ def list_agents():
 def update_agents(agents: list[dict] = Body(embed=True)):
     if not agents or agents[0].get("id") != "default":
         raise HTTPException(status_code=400, detail="Default agent must be first")
-    if len(agents) > MAX_CREW_AGENTS:
+    if len(agents) > MAX_SANDBOX_AGENTS:
         raise HTTPException(status_code=400, detail="Agent limit reached")
 
     try:
