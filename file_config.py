@@ -218,6 +218,9 @@ def update_hermes_persona_prompt(prompt: str, profile: str = "default") -> dict:
 
 
 def _reload_model_oauth_codex(key_obj: dict):
+    # Clawshell uses one shared Codex credential file, so OAuth Codex accounts
+    # cannot be isolated per profile; the last configured account takes effect.
+    # This is acceptable for now because OAuth Codex has very limited use here.
     with open(CODEX_PATH, "w") as f:
         json.dump(key_obj, f, indent=2)
 
