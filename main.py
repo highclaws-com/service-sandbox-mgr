@@ -1434,10 +1434,12 @@ def ready_loopback(agents):
 
 def get_initial_agents() -> list:
     agents_raw = os.environ.get("SANDBOX_INIT_AGENTS")
+    print(f"SANDBOX_INIT_AGENTS before parsing: {agents_raw!r}")
     try:
         agents = json.loads(agents_raw) if agents_raw else []
     except (json.JSONDecodeError, TypeError):
         agents = []
+    print(f"SANDBOX_INIT_AGENTS after parsing: {agents}")
     return agents if isinstance(agents, list) else []
 
 
