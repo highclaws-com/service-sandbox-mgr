@@ -9,8 +9,8 @@ import tomlkit
 from fastapi import HTTPException
 
 HOST_SECRETS_DIR = os.environ.get("HOST_SECRETS_DIR", "/host_secrets")
-HOST_MODEL_PROXY_DIR = os.environ.get("HOST_MODEL_PROXY_DIR", "/host_app/sandbox_model_proxy")
-HOST_ENV_DEFAULT_DIR = os.environ.get("HOST_ENV_DEFAULT_DIR", "/host_app/sandbox_env_default")
+CLAWSHELL_CONFIG_PATH = "/host_config/clawshell.toml"
+HERMES_DIR = "/host_config/hermes"
 MODEL_PROXY_STATS_FILE = os.environ.get("MODEL_PROXY_STATS_FILE", "/mnt/clawshell/stats.json")
 MODEL_PROXY_HISTORY_FILE = os.environ.get("MODEL_PROXY_HISTORY_FILE", "/mnt/clawshell/history.json")
 # Records whether the provision callback has ever completed successfully.
@@ -29,8 +29,6 @@ MODEL_PROXY_HISTORY_SCHEMA = {
     "output_tokens": 0,
 }
 CODEX_PATH = os.path.join(HOST_SECRETS_DIR, "codex.json")
-CLAWSHELL_CONFIG_PATH = os.path.join(HOST_MODEL_PROXY_DIR, "clawshell.toml")
-HERMES_DIR = os.path.join(HOST_ENV_DEFAULT_DIR, "hermes")
 HERMES_PROFILES_DIR = os.path.join(HERMES_DIR, "profiles")
 PROFILE_NAME_REGEX = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 MAX_PERSONA_PROMPT_WORDS = 800
