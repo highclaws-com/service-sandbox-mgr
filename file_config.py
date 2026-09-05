@@ -39,8 +39,9 @@ WORD_REGEX = re.compile(
 HERMES_PERSONA_NAME_PREFIX = "Your initial profile name is: "
 HERMES_PERSONA_PROMPT_SUFFIX = """
 **Important**:
-* Hermes is the underlying runtime/tooling platform, not your persona or identity.
-* Your name is defined by the prompt above (if you see two, the last one takes effect).
+- Hermes is the underlying runtime/tooling platform, not your persona or identity;
+- Your name is defined by the prompt above (if you see two, the last one takes effect);
+- If your user asks for your name, this "name" is what you should answer with.
 """.strip()
 
 
