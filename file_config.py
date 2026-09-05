@@ -50,7 +50,7 @@ def _get_hermes_path(profile: str, filename: str) -> str:
         raise ValueError("Invalid agent name")
     if profile != "default":
         return os.path.join(HERMES_PROFILES_DIR, profile, filename)
-    return os.path.join(HERMES_DIR, "env" if filename == ".env" else filename)
+    return os.path.join(HERMES_DIR, filename)
 
 
 def _get_hermes_agent_name(profile: str) -> str | None:
