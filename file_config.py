@@ -326,8 +326,17 @@ def _lookup_model_context_len(provider, model_id):
         print(f"[WARNING] model context unavailable: {e}")
         return None
     # "minimax/minimax-m2.5:free" -> "minimax-m2.5"
-    model_id = model_id.split(":", 1)[0].rsplit("/", 1)[-1]
-    return registry.get(provider, {}).get(model_id)
+    model_id = model_id.split(":", 1)[0].rsplit("/", 1)[-1].lower()
+    bucket = registry.get(provider, {})
+    if model_id in bucket:
+        return bucket[model_id]
+    # Best effort: longest stored ID that is a prefix of the query.
+    # "gemini-3.8-flash-high" -> "gemini-3.8-flash".
+    return next(
+        (bucket[key] for key in sorted(bucket, key=len, reverse=True)
+         if model_id.startswith(key)),
+        None,
+    )
 
 
 def _set_model_context_len(yaml_data, provider, model_id):
