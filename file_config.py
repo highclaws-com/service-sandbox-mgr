@@ -86,7 +86,8 @@ def get_hermes_agents() -> list[dict]:
     profiles = ["default"]
     for profile in sorted(os.listdir(HERMES_PROFILES_DIR)):
         profile_dir = os.path.join(HERMES_PROFILES_DIR, profile)
-        if os.path.isdir(profile_dir):
+        profile_meta = os.path.join(profile_dir, "profile.yaml")
+        if os.path.isdir(profile_dir) and os.path.isfile(profile_meta):
             profiles.append(profile)
 
     agents = []
