@@ -844,7 +844,7 @@ def get_browser_tabs():
         req = urllib.request.Request(
             f"{BROWSER_CDP_URL}/json/list", headers={"Host": "localhost"}
         )
-        with urllib.request.urlopen(req) as response:
+        with urllib.request.urlopen(req, timeout=3) as response:
             data = json.loads(response.read().decode())
 
         tabs = [
@@ -904,6 +904,20 @@ def close_browser_tabs():
         return {"status": "ok"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.put("/api/v1/browser")
+def start_browser():
+    _restart_docker_service("web_browser", start_only=True)
+    _restart_docker_service("devtool_proxy", start_only=True)
+    return {"done": True}
+
+
+@app.delete("/api/v1/browser")
+def stop_browser():
+    _restart_docker_service("devtool_proxy", stop_only=True)
+    _restart_docker_service("web_browser", stop_only=True)
+    return {"done": True}
 
 
 @app.post("/api/v1/db/{name}")
