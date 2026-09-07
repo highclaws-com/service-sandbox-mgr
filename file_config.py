@@ -133,10 +133,6 @@ def copy_default_config_to_profile(profile: str):
         _get_hermes_path("default", "config.yaml"),
         _get_hermes_path(profile, "config.yaml"),
     )
-    shutil.copyfile(
-        _get_hermes_path("default", "SOUL.md"),
-        _get_hermes_path(profile, "SOUL.md"),
-    )
 
 
 def provision_callback_completed(completed=False):
