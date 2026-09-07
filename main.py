@@ -908,8 +908,8 @@ def close_browser_tabs():
 
 @app.put("/api/v1/browser")
 def start_browser():
-    _restart_docker_service("web_browser", start_only=True)
-    _restart_docker_service("devtool_proxy", start_only=True)
+    _restart_docker_service("web_browser")
+    _restart_docker_service("devtool_proxy")
     return {"done": True}
 
 
