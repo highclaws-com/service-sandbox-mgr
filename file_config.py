@@ -11,6 +11,7 @@ from fastapi import HTTPException
 HOST_SECRETS_DIR = os.environ.get("HOST_SECRETS_DIR", "/host_secrets")
 CLAWSHELL_CONFIG_PATH = "/host_config/clawshell.toml"
 HERMES_DIR = "/host_config/hermes"
+INITIAL_HERMES_SOUL_PATH = "/initial_config/hermes/SOUL.md"
 MODEL_PROXY_STATS_FILE = os.environ.get("MODEL_PROXY_STATS_FILE", "/mnt/clawshell/stats.json")
 MODEL_PROXY_HISTORY_FILE = os.environ.get("MODEL_PROXY_HISTORY_FILE", "/mnt/clawshell/history.json")
 # Records whether the provision callback has ever completed successfully.
@@ -126,6 +127,13 @@ def set_hermes_agent(profile: str, display_name: str | None, model_rid: int | No
 
         with open(soul_path, "w", encoding="utf-8") as f:
             f.write(content)
+
+
+def assign_initial_soul_to_profile(profile: str):
+    shutil.copyfile(
+        INITIAL_HERMES_SOUL_PATH,
+        _get_hermes_path(profile, "SOUL.md"),
+    )
 
 
 def copy_default_config_to_profile(profile: str):
