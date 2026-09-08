@@ -32,7 +32,6 @@ from file_config import (
     update_hermes_timezone,
     get_hermes_timezone,
     get_hermes_agents,
-    assign_initial_soul_to_profile,
     set_hermes_agent,
     copy_default_config_to_profile,
     provision_callback_completed,
@@ -1302,7 +1301,11 @@ def update_agents(agents: list[dict] = Body(embed=True)):
                     "--no-alias", "--no-skills",
                 )
                 copy_default_config_to_profile(profile_id)
-                assign_initial_soul_to_profile(profile_id)
+                _sandbox_env_exec(
+                    "cp",
+                    "/home/agent/SOUL.init.md",
+                    f"/home/agent/.hermes/profiles/{profile_id}/SOUL.md",
+                )
             set_hermes_agent(profile_id, display_name, agent.get("model_rid"))
 
         for profile in old_profiles.keys() - {agent["id"] for agent in agents}:
