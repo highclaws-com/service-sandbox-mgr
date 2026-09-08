@@ -267,6 +267,24 @@ def _get_exited_docker_services() -> set[str]:
     return exited_services
 
 
+def _is_docker_service_stopped(service_name: str) -> bool:
+    """Whether the Compose service currently has no running containers."""
+    try:
+        res = subprocess.run(
+            [
+                "docker", "ps", "-q",
+                "--filter", f"label=com.docker.compose.service={service_name}",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return not res.stdout.strip()
+    except subprocess.CalledProcessError:
+        # On doubt, let the caller probe the service directly.
+        return False
+
+
 def _restart_docker_service(service_name: str, stop_only: bool = False, start_only: bool = False):
     action = "stop" if stop_only else ("start" if start_only else "restart")
     print(f"{action.capitalize()}ing docker service: {service_name}")
@@ -581,12 +599,18 @@ def get_overview():
     except Exception as e:
         overview["disks"] = {"status": "error", "detail": str(e)}
 
-    try:
-        overview["browser"] = get_browser_tabs()
-    except HTTPException as e:
-        overview["browser"] = {"status": "error", "detail": e.detail}
-    except Exception as e:
-        overview["browser"] = {"status": "error", "detail": str(e)}
+    if _is_docker_service_stopped("web_browser"):
+        # The browser is intentionally stopped. Skip the CDP probe: with the
+        # container down, the HTTP call hangs until its 3s timeout, which alone
+        # pushes /overview past the console's 5s poll deadline.
+        overview["browser"] = {"status": "stopped"}
+    else:
+        try:
+            overview["browser"] = get_browser_tabs()
+        except HTTPException as e:
+            overview["browser"] = {"status": "error", "detail": e.detail}
+        except Exception as e:
+            overview["browser"] = {"status": "error", "detail": str(e)}
 
     try:
         overview["db"] = list_db_and_tables()
