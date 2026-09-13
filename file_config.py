@@ -31,6 +31,15 @@ MODEL_PROXY_HISTORY_SCHEMA = {
 CODEX_PATH = os.path.join(HOST_SECRETS_DIR, "codex.json")
 HERMES_PROFILES_DIR = os.path.join(HERMES_DIR, "profiles")
 PROFILE_NAME_REGEX = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+SANDBOX_HERMES_DIR = "/home/agent/.hermes"
+NAMED_PROFILE_INFRA_DIRS = (
+    (f"{SANDBOX_HERMES_DIR}/hooks/notification", "hooks/notification"),
+    (f"{SANDBOX_HERMES_DIR}/plugins/cron_capture", "plugins/cron_capture"),
+)
+SHARED_API_SERVER_ENV_KEYS = ("API_SERVER_KEY", "API_SERVER_ENABLED")
+ENV_ASSIGNMENT_REGEX = re.compile(
+    r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$"
+)
 MAX_PERSONA_PROMPT_WORDS = 800
 WORD_REGEX = re.compile(
     r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]|[A-Za-z0-9_]+(?:[-'][A-Za-z0-9_]+)*"
@@ -133,6 +142,75 @@ def copy_default_config_to_profile(profile: str):
         _get_hermes_path("default", "config.yaml"),
         _get_hermes_path(profile, "config.yaml"),
     )
+
+
+def _merge_shared_api_server_env(default_env: str, profile_env: str):
+    if not os.path.isfile(default_env):
+        return
+
+    shared_values = {}
+    with open(default_env, "r", encoding="utf-8") as f:
+        for line in f:
+            match = ENV_ASSIGNMENT_REGEX.match(line.rstrip("\r\n"))
+            if match and match.group(1) in SHARED_API_SERVER_ENV_KEYS:
+                shared_values[match.group(1)] = match.group(2)
+
+    if not shared_values:
+        return
+
+    try:
+        with open(profile_env, "r", encoding="utf-8") as f:
+            profile_lines = f.readlines()
+    except FileNotFoundError:
+        profile_lines = []
+
+    merged_lines = []
+    replaced = set()
+    for line in profile_lines:
+        match = ENV_ASSIGNMENT_REGEX.match(line.rstrip("\r\n"))
+        key = match.group(1) if match else None
+        if key not in shared_values:
+            merged_lines.append(line)
+            continue
+        if key not in replaced:
+            newline = "\r\n" if line.endswith("\r\n") else "\n"
+            merged_lines.append(f"{key}={shared_values[key]}{newline}")
+            replaced.add(key)
+
+    missing = [
+        key for key in SHARED_API_SERVER_ENV_KEYS
+        if key in shared_values and key not in replaced
+    ]
+    if missing and merged_lines and not merged_lines[-1].endswith(("\n", "\r")):
+        merged_lines[-1] += "\n"
+    merged_lines.extend(f"{key}={shared_values[key]}\n" for key in missing)
+
+    with open(profile_env, "w", encoding="utf-8") as f:
+        f.writelines(merged_lines)
+
+
+def provision_named_profile_infrastructure(profile: str, sandbox_exec):
+    """Populate multiplex-only profile assets without replacing profile state."""
+    if profile == "default":
+        return
+
+    profile_dir = os.path.join(HERMES_PROFILES_DIR, profile)
+    # Validate the profile name before constructing either host or container paths.
+    profile_env = _get_hermes_path(profile, ".env")
+    default_env = _get_hermes_path("default", ".env")
+    os.makedirs(profile_dir, exist_ok=True)
+    _merge_shared_api_server_env(default_env, profile_env)
+
+    sandbox_profile_dir = f"{SANDBOX_HERMES_DIR}/profiles/{profile}"
+    for source, relative_target in NAMED_PROFILE_INFRA_DIRS:
+        target = f"{sandbox_profile_dir}/{relative_target}"
+        # hooks/plugins are image assets and are not mounted into sandbox_mgr.
+        # Copy only missing files so repeated agent updates preserve profile state.
+        sandbox_exec(
+            "sh", "-c",
+            'if [ -d "$1" ]; then mkdir -p "$2" && cp -a -n "$1"/. "$2"/; fi',
+            "provision-profile-infrastructure", source, target,
+        )
 
 
 def provision_callback_completed(completed=False):

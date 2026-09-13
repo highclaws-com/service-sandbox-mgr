@@ -34,6 +34,7 @@ from file_config import (
     get_hermes_agents,
     set_hermes_agent,
     copy_default_config_to_profile,
+    provision_named_profile_infrastructure,
     provision_callback_completed,
 )
 
@@ -1306,6 +1307,7 @@ def update_agents(agents: list[dict] = Body(embed=True)):
                     "/home/agent/SOUL.init.md",
                     f"/home/agent/.hermes/profiles/{profile_id}/SOUL.md",
                 )
+            provision_named_profile_infrastructure(profile_id, _sandbox_env_exec)
             set_hermes_agent(profile_id, display_name, agent.get("model_rid"))
 
         for profile in old_profiles.keys() - {agent["id"] for agent in agents}:
