@@ -34,6 +34,7 @@ from file_config import (
     get_hermes_agents,
     set_hermes_agent,
     copy_default_config_to_profile,
+    write_profile_api_key,
     provision_callback_completed,
 )
 
@@ -214,14 +215,13 @@ def _check_jfs_mounted() -> bool:
     return False
 
 
-def _get_crons_unread_total(include_paused: bool = True):
+def _get_crons_unread_total():
     req = urllib.request.Request(
-        f"{EVENT_API_BASE_URL}/api/v1/crons/unread-total?include_paused={str(include_paused).lower()}",
+        f"{EVENT_API_BASE_URL}/api/v1/crons/unread-total",
         headers={"Accept": "application/json"},
     )
     with urllib.request.urlopen(req, timeout=EVENT_API_TIMEOUT_SECONDS) as response:
         data = json.loads(response.read().decode())
-
     return {"status": "ok", "total_unread": int(data.get("total_unread", 0) or 0)}
 
 
@@ -1279,6 +1279,27 @@ def list_agents():
     return {"agents": get_hermes_agents()}
 
 
+def provision_profile(profile_id: str):
+    """Create a profile and seed it with the sandbox's config, hooks, plugins, and SOUL."""
+    _sandbox_env_exec(
+        "hermes", "profile", "create", profile_id,
+        "--no-alias", "--no-skills",
+    )
+    copy_default_config_to_profile(profile_id)
+    write_profile_api_key(profile_id)
+    for directory in ("hooks", "plugins"):
+        _sandbox_env_exec(
+            "cp", "-a",
+            f"/home/agent/.hermes/{directory}/.",
+            f"/home/agent/.hermes/profiles/{profile_id}/{directory}",
+        )
+    _sandbox_env_exec(
+        "cp",
+        "/home/agent/SOUL.init.md",
+        f"/home/agent/.hermes/profiles/{profile_id}/SOUL.md",
+    )
+
+
 @app.put("/api/v1/reload/agents")
 def update_agents(agents: list[dict] = Body(embed=True)):
     if not agents or agents[0].get("id") != "default":
@@ -1296,16 +1317,7 @@ def update_agents(agents: list[dict] = Body(embed=True)):
             agent["id"] = profile_id
             display_name = agent.get("display_name")
             if profile_id not in old_profiles:
-                _sandbox_env_exec(
-                    "hermes", "profile", "create", profile_id,
-                    "--no-alias", "--no-skills",
-                )
-                copy_default_config_to_profile(profile_id)
-                _sandbox_env_exec(
-                    "cp",
-                    "/home/agent/SOUL.init.md",
-                    f"/home/agent/.hermes/profiles/{profile_id}/SOUL.md",
-                )
+                provision_profile(profile_id)
             set_hermes_agent(profile_id, display_name, agent.get("model_rid"))
 
         for profile in old_profiles.keys() - {agent["id"] for agent in agents}:

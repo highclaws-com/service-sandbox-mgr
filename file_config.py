@@ -135,6 +135,12 @@ def copy_default_config_to_profile(profile: str):
     )
 
 
+def write_profile_api_key(profile: str):
+    # Hermes resolves each profile's API_SERVER_KEY from that profile's own .env.
+    with open(_get_hermes_path(profile, ".env"), "a") as f:
+        f.write(f"\nAPI_SERVER_KEY={os.environ['HERMES_API_KEY']}\n")
+
+
 def provision_callback_completed(completed=False):
     if completed:
         with open(PROVISION_CALLBACK_MARKER, "a"):
