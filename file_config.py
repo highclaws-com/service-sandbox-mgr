@@ -456,6 +456,14 @@ def reload_hermes_env(
             "LINE_PUBLIC_URL": key.get("public_url", ""),
             "LINE_HOME_CHANNEL": key.get("home_channel", ""),
         }
+    elif provider == "Photon":
+        env = {
+            "PHOTON_PROJECT_ID": key.get("project_id", ""),
+            "PHOTON_PROJECT_SECRET": key.get("project_secret", ""),
+            "PHOTON_ALLOWED_USERS": key.get("allowed_users", ""),
+            "PHOTON_HOME_CHANNEL": key.get("home_channel", ""),
+            "PHOTON_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Home",
+        }
     elif provider == "Weixin":
         env = {
             "WEIXIN_ACCOUNT_ID": key.get("account_id", ""),
@@ -511,6 +519,8 @@ def get_configured_connector_providers(profile: str = "default") -> list:
                 providers.append("Line")
             elif line.startswith("WEIXIN_"):
                 providers.append("Weixin")
+            elif line.startswith("PHOTON_"):
+                providers.append("Photon")
     except Exception:
         pass
     return list(set(providers))
