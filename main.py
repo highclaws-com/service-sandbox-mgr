@@ -1270,7 +1270,6 @@ def update_persona_prompt(prompt: str = Body(embed=True), profile: str = Query(d
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to update persona prompt: {e}")
 
-    _restart_docker_service("sandbox_env")
     return {"status": "ok", **result}
 
 
