@@ -1,3 +1,6 @@
+# Schema source only; this stage is discarded.
+FROM guacamole/guacamole:1.6.0 AS guacamole
+
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -7,6 +10,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && curl -fsSL https://get.docker.com -o get-docker.sh && sh get-docker.sh \
     && pip install --no-cache-dir uv
+
+# Applied by init_db().
+COPY --from=guacamole /opt/guacamole/bin/initdb.sh /opt/guacamole/bin/initdb.sh
+COPY --from=guacamole /opt/guacamole/extensions/guacamole-auth-jdbc/postgresql/schema /opt/guacamole/extensions/guacamole-auth-jdbc/postgresql/schema
 
 COPY pyproject.toml .
 

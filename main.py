@@ -46,6 +46,11 @@ DB_PASSWORD = os.environ.get("DB_PASSWORD")
 DB_NAME = os.environ.get("DB_NAME")
 MAX_USER_DATABASES = int(os.environ.get("MAX_USER_DATABASES", "2"))
 
+# Guacamole's scoped database, created and migrated here on startup.
+GUACAMOLE_DB_NAME = os.environ["GUACAMOLE_DB_NAME"]
+GUACAMOLE_DB_USER = os.environ["GUACAMOLE_DB_USER"]
+GUACAMOLE_DB_PASSWORD = os.environ["GUACAMOLE_DB_PASSWORD"]
+
 
 def get_db_connection(autocommit=False):
     return psycopg.connect(
@@ -56,6 +61,32 @@ def get_db_connection(autocommit=False):
         dbname=DB_NAME,
         autocommit=autocommit
     )
+
+
+def _create_scoped_db(db_name, username, password):
+    """Create a role and a database it owns. Idempotent."""
+    with get_db_connection(autocommit=True) as conn:
+        if not conn.execute(
+            "SELECT 1 FROM pg_roles WHERE rolname = %s", (username,)
+        ).fetchone():
+            conn.execute(
+                sql.SQL("CREATE USER {} WITH PASSWORD {}").format(
+                    sql.Identifier(username), sql.Literal(password)
+                )
+            )
+        if not conn.execute(
+            "SELECT 1 FROM pg_database WHERE datname = %s", (db_name,)
+        ).fetchone():
+            conn.execute(
+                sql.SQL("CREATE DATABASE {} OWNER {}").format(
+                    sql.Identifier(db_name), sql.Identifier(username)
+                )
+            )
+        conn.execute(
+            sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(
+                sql.Identifier(db_name)
+            )
+        )
 
 
 def init_db():
@@ -72,6 +103,21 @@ def init_db():
             ''')
     except Exception as e:
         print(f"Failed to initialize database table: {e}")
+
+    _create_scoped_db(GUACAMOLE_DB_NAME, GUACAMOLE_DB_USER, GUACAMOLE_DB_PASSWORD)
+    with psycopg.connect(
+        host=DB_HOST, port=DB_PORT,
+        user=GUACAMOLE_DB_USER, password=GUACAMOLE_DB_PASSWORD,
+        dbname=GUACAMOLE_DB_NAME, autocommit=True,
+    ) as conn:
+        if not conn.execute(
+            "SELECT to_regclass('public.guacamole_user')"
+        ).fetchone()[0]:
+            schema = subprocess.run(
+                ["sh", "/opt/guacamole/bin/initdb.sh", "--postgresql"],
+                capture_output=True, text=True, check=True,
+            ).stdout
+            conn.execute(schema)
 
 
 # JuiceFS
@@ -555,6 +601,9 @@ async def lifespan(app: FastAPI):
     init_db()
     recover_stopped_docker_services_on_reboot()
 
+    # Guacamole starts closed; the user turns it on from the console.
+    _restart_docker_service("guacamole", stop_only=True)
+
     thread_activity = threading.Thread(target=monitor_disk_activity, daemon=True)
     thread_activity.start()
 
@@ -611,6 +660,11 @@ def get_overview():
             overview["browser"] = {"status": "error", "detail": e.detail}
         except Exception as e:
             overview["browser"] = {"status": "error", "detail": str(e)}
+
+    if _is_docker_service_stopped("guacamole"):
+        overview["guacamole"] = {"status": "stopped"}
+    else:
+        overview["guacamole"] = {"status": "ok"}
 
     try:
         overview["db"] = list_db_and_tables()
@@ -944,6 +998,18 @@ def stop_browser():
     return {"done": True}
 
 
+@app.put("/api/v1/guacamole")
+def start_guacamole():
+    _restart_docker_service("guacamole")
+    return {"done": True}
+
+
+@app.delete("/api/v1/guacamole")
+def stop_guacamole():
+    _restart_docker_service("guacamole", stop_only=True)
+    return {"done": True}
+
+
 @app.post("/api/v1/db/{name}")
 def create_user_db(name: str):
     if not DB_PASSWORD:
@@ -976,23 +1042,7 @@ def create_user_db(name: str):
     password = secrets.token_urlsafe(16)
 
     try:
-        # Create user and DB (requires autocommit)
-        with get_db_connection(autocommit=True) as conn:
-            conn.execute(
-                sql.SQL("CREATE USER {} WITH PASSWORD {}").format(
-                    sql.Identifier(username), sql.Literal(password)
-                )
-            )
-            conn.execute(
-                sql.SQL("CREATE DATABASE {} OWNER {}").format(
-                    sql.Identifier(db_name), sql.Identifier(username)
-                )
-            )
-            conn.execute(
-                sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(
-                    sql.Identifier(db_name)
-                )
-            )
+        _create_scoped_db(db_name, username, password)
 
         # Insert into credentials table
         with get_db_connection(autocommit=True) as conn:
