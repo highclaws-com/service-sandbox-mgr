@@ -233,6 +233,11 @@ def _rebuild_profile_model_proxy_keys(profile_models: list[tuple[str, dict]]):
 
     toml_data = tomlkit.loads(content)
     keys = toml_data.get("keys", [])
+    upstream = toml_data["upstream"]
+
+    for key in list(upstream):
+        if key.endswith("_custom_base_url"):
+            del upstream[key]
 
     # Index provider routing from the remaining static templates.
     provider_templates = {
@@ -248,10 +253,17 @@ def _rebuild_profile_model_proxy_keys(profile_models: list[tuple[str, dict]]):
         if model is None or model.get("auth_method", "token") == "oauth_codex":
             continue
 
-        provider = model["provider"]
-        proxy_provider = provider_templates.get(f"vk-{provider}")
-        if proxy_provider is None:
-            raise ValueError(f"Missing Clawshell provider template: {provider}")
+        upstream_overwrite = model.get("upstream_overwrite")
+        if upstream_overwrite is not None:
+            protocol, base_url = upstream_overwrite.split(":", 1)
+            upstream_key = f"profile_{profile}_custom_base_url"
+            upstream[upstream_key] = base_url
+            proxy_provider = f"{protocol}:{upstream_key}"
+        else:
+            provider = model["provider"]
+            proxy_provider = provider_templates.get(f"vk-{provider}")
+            if proxy_provider is None:
+                raise ValueError(f"Missing Clawshell provider template: {provider}")
 
         # Give each profile its own virtual key so credentials cannot overwrite
         # each other when multiple profiles use the same provider.
@@ -262,6 +274,7 @@ def _rebuild_profile_model_proxy_keys(profile_models: list[tuple[str, dict]]):
             f'provider = "{proxy_provider}"\n\n'
         )
 
+    content = tomlkit.dumps(toml_data)
     before, rest = content.split(begin, 1)
     _, after = rest.split(end, 1)
     content = before + begin + "".join(profile_blocks) + end + after
