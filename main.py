@@ -20,6 +20,7 @@ import psycopg
 from psycopg import sql
 
 from file_config import (
+    PROFILE_NAME_REGEX,
     reload_profile_configs,
     reload_hermes_env,
     get_configured_connector_providers,
@@ -1333,20 +1334,30 @@ def update_agents(agents: list[dict] = Body(embed=True)):
     if len(agents) > MAX_SANDBOX_AGENTS:
         raise HTTPException(status_code=400, detail="Agent limit reached")
 
+    # validate input agents
+    new_profile_ids = set()
+    for agent in agents:
+        profile_id = agent["id"] or f"agent-{secrets.token_hex(8)}"
+        if not PROFILE_NAME_REGEX.fullmatch(profile_id):
+            raise HTTPException(status_code=400, detail="Invalid agent name")
+        if profile_id in new_profile_ids:
+            raise HTTPException(status_code=400, detail="Duplicate agent ID")
+        agent["id"] = profile_id
+        new_profile_ids.add(profile_id)
+
     try:
         old_profiles = {
             agent["id"]: agent["display_name"]
             for agent in get_hermes_agents()
         }
         for agent in agents:
-            profile_id = agent["id"] or f"agent-{secrets.token_hex(8)}"
-            agent["id"] = profile_id
+            profile_id = agent["id"]
             display_name = agent.get("display_name")
             if profile_id not in old_profiles:
                 provision_profile(profile_id)
             set_hermes_agent(profile_id, display_name, agent.get("model_rid"))
 
-        for profile in old_profiles.keys() - {agent["id"] for agent in agents}:
+        for profile in old_profiles.keys() - new_profile_ids:
             _docker_service_exec(
                 "sandbox_env", "hermes", "profile", "delete", profile, "--yes",
                 user="agent",
