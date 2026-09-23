@@ -271,6 +271,29 @@ def _get_crons_unread_total():
     return {"status": "ok", "total_unread": int(data.get("total_unread", 0) or 0)}
 
 
+def _docker_containers(service=None, *, include_stopped=False, project=None):
+    command = ["docker", "ps", "-aq" if include_stopped else "-q"]
+    for label, value in (("service", service), ("project", project)):
+        if value is not None:
+            command += ["--filter", f"label=com.docker.compose.{label}={value}"]
+    return subprocess.run(
+        command, capture_output=True, text=True, check=True,
+    ).stdout.split()
+
+
+def _docker_service_exec(service, *args, user=None):
+    containers = _docker_containers(service)
+    if not containers:
+        raise RuntimeError(f"No running containers found for service {service}")
+    command = ["docker", "exec"]
+    if user is not None:
+        command += ["-u", user]
+    return subprocess.run(
+        [*command, containers[0], *args],
+        capture_output=True, text=True, check=True,
+    )
+
+
 def _get_exited_docker_services() -> set[str]:
     manager = json.loads(subprocess.run(
         [
@@ -284,15 +307,7 @@ def _get_exited_docker_services() -> set[str]:
     if not project:
         raise RuntimeError("Could not determine the Docker Compose project")
 
-    container_ids = subprocess.run(
-        [
-            "docker", "ps", "-aq",
-            "--filter", f"label=com.docker.compose.project={project}",
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip().split()
+    container_ids = _docker_containers(include_stopped=True, project=project)
     if not container_ids:
         return set()
 
@@ -316,16 +331,7 @@ def _get_exited_docker_services() -> set[str]:
 def _is_docker_service_stopped(service_name: str) -> bool:
     """Whether the Compose service currently has no running containers."""
     try:
-        res = subprocess.run(
-            [
-                "docker", "ps", "-q",
-                "--filter", f"label=com.docker.compose.service={service_name}",
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return not res.stdout.strip()
+        return not _docker_containers(service_name)
     except subprocess.CalledProcessError:
         # On doubt, let the caller probe the service directly.
         return False
@@ -335,12 +341,7 @@ def _restart_docker_service(service_name: str, stop_only: bool = False, start_on
     action = "stop" if stop_only else ("start" if start_only else "restart")
     print(f"{action.capitalize()}ing docker service: {service_name}")
     try:
-        cmd_find = [
-            "docker", "ps", "-q", "-a",
-            "--filter", f"label=com.docker.compose.service={service_name}"
-        ]
-        res = subprocess.run(cmd_find, capture_output=True, text=True, check=True)
-        container_ids = res.stdout.strip().split()
+        container_ids = _docker_containers(service_name, include_stopped=True)
 
         if not container_ids:
             err_msg = f"No containers found for service {service_name}!"
@@ -358,30 +359,10 @@ def _restart_docker_service(service_name: str, stop_only: bool = False, start_on
         raise HTTPException(status_code=500, detail=err_msg)
 
 
-def _sandbox_env_exec(*args):
-    container_id = subprocess.run(
-        ["docker", "ps", "-q", "--filter", "label=com.docker.compose.service=sandbox_env"],
-        capture_output=True, text=True, check=True,
-    ).stdout.split()[0]
-    return subprocess.run(
-        ["docker", "exec", "-u", "agent", container_id, *args],
-        capture_output=True, text=True, check=True,
-    )
-
-
 def _restart_supervisor_program(service_name: str, program_name: str):
     print(f"Restarting supervisor program: {service_name}/{program_name}")
     try:
-        res = subprocess.run(
-            [
-                "docker", "ps", "-q",
-                "--filter", f"label=com.docker.compose.service={service_name}",
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        container_ids = res.stdout.strip().split()
+        container_ids = _docker_containers(service_name)
 
         if not container_ids:
             err_msg = f"No running containers found for service {service_name}!"
@@ -418,13 +399,7 @@ def _run_concurrently(tasks):
 
 
 def _get_browser_egress_connect():
-    res = subprocess.run(
-        ["docker", "ps", "-q", "--filter", "label=com.docker.compose.service=wireguard-server"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    container_id = res.stdout.strip().split()[0]
+    container_id = _docker_containers("wireguard-server")[0]
     dump = subprocess.run(
         ["docker", "exec", container_id, "wg", "show", "wg0", "dump"],
         capture_output=True,
@@ -1330,22 +1305,24 @@ def list_agents():
 
 def provision_profile(profile_id: str):
     """Create a profile and seed it with the sandbox's config, hooks, plugins, and SOUL."""
-    _sandbox_env_exec(
-        "hermes", "profile", "create", profile_id,
-        "--no-alias", "--no-skills",
+    _docker_service_exec(
+        "sandbox_env", "hermes", "profile", "create", profile_id,
+        "--no-alias", "--no-skills", user="agent",
     )
     copy_default_config_to_profile(profile_id)
     write_profile_api_key(profile_id)
     for directory in ("hooks", "plugins"):
-        _sandbox_env_exec(
-            "cp", "-a",
+        _docker_service_exec(
+            "sandbox_env", "cp", "-a",
             f"/home/agent/.hermes/{directory}/.",
             f"/home/agent/.hermes/profiles/{profile_id}/{directory}",
+            user="agent",
         )
-    _sandbox_env_exec(
-        "cp",
+    _docker_service_exec(
+        "sandbox_env", "cp",
         "/home/agent/SOUL.init.md",
         f"/home/agent/.hermes/profiles/{profile_id}/SOUL.md",
+        user="agent",
     )
 
 
@@ -1370,7 +1347,10 @@ def update_agents(agents: list[dict] = Body(embed=True)):
             set_hermes_agent(profile_id, display_name, agent.get("model_rid"))
 
         for profile in old_profiles.keys() - {agent["id"] for agent in agents}:
-            _sandbox_env_exec("hermes", "profile", "delete", profile, "--yes")
+            _docker_service_exec(
+                "sandbox_env", "hermes", "profile", "delete", profile, "--yes",
+                user="agent",
+            )
 
         reload_profile_configs([
             (agent["id"], agent["model"])
