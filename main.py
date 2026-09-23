@@ -672,6 +672,16 @@ def is_ready():
         return {"status": "ready"}
 
 
+@app.post("/api/v1/restart")
+def restart_sandbox():
+    # The entrypoint wipes profiles/* when the provision marker is absent, so
+    # a user-triggered restart is only safe once provisioning completed.
+    if not provision_callback_completed():
+        raise HTTPException(status_code=409, detail="Provisioning is still in progress")
+    _restart_docker_service("sandbox_env")
+    return {"status": "ok"}
+
+
 @app.get("/api/v1/overview")
 def get_overview():
     overview = {}
