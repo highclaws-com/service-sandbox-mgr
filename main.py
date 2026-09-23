@@ -1422,18 +1422,11 @@ def _update_agents(agents: list[dict]):
     finally:
         cleanup_staged_profiles(staged_profiles)
 
-    # If the initial callback failed, the file marker (provision_callback_completed)
-    # is missing. A sandbox_env restart after creating multiple profiles would
-    # then delete every non-default profile, and leave only the default profile.
+    # The sandbox_env entrypoint deletes profiles/* on startup when this marker
+    # is absent (a failed initial callback leaves it absent). Record that the
+    # requested profiles are provisioned so a later sandbox_env restart keeps
+    # them.
     provision_callback_completed(True)
-
-    # Restart for renamed existing profiles to refresh cached SOUL.md names.
-    if any(
-        agent["id"] in old_profiles
-        and agent.get("display_name") != old_profiles[agent["id"]]
-        for agent in agents
-    ):
-        _restart_docker_service("sandbox_env")
 
     return {"status": "ok"}
 
