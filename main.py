@@ -23,6 +23,7 @@ from file_config import (
     PROFILE_NAME_REGEX,
     HERMES_PROFILES_DIR,
     HERMES_PROFILE_STAGING_DIR,
+    cleanup_staged_profiles,
     reload_profile_configs,
     reload_hermes_env,
     get_configured_connector_providers,
@@ -1376,6 +1377,7 @@ def _update_agents(agents: list[dict]):
         agent["id"] = profile_id
         new_profile_ids.add(profile_id)
 
+    staged_profiles = []
     try:
         old_profiles = {
             agent["id"]: agent["display_name"]
@@ -1385,6 +1387,7 @@ def _update_agents(agents: list[dict]):
             profile_id = agent["id"]
             display_name = agent.get("display_name")
             if profile_id not in old_profiles:
+                staged_profiles.append(profile_id)
                 provision_profile(profile_id)
             set_hermes_agent(profile_id, display_name, agent.get("model_rid"))
 
@@ -1398,14 +1401,19 @@ def _update_agents(agents: list[dict]):
             (agent["id"], agent["model"])
             for agent in agents
         ])
+
+        # flush model proxy token stats and restart it to reload new credentials
+        _restart_docker_service("sandbox_model_proxy", stop_only=True)
+        flush_model_proxy_history()
+        _restart_docker_service("sandbox_model_proxy", start_only=True)
+
+        # Publish complete profiles only after their model credentials are loaded.
+        publish_staged_profiles(staged_profiles)
     except Exception as e:
         print(f"Failed to update agents: {e}")
         raise HTTPException(status_code=500, detail=f"Agent update failed: {e}")
-
-    # flush model proxy token stats and restart it to reload new credentials
-    _restart_docker_service("sandbox_model_proxy", stop_only=True)
-    flush_model_proxy_history()
-    _restart_docker_service("sandbox_model_proxy", start_only=True)
+    finally:
+        cleanup_staged_profiles(staged_profiles)
 
     # If the initial callback failed, the file marker (provision_callback_completed)
     # is missing. A sandbox_env restart after creating multiple profiles would
