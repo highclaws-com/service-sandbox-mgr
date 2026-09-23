@@ -51,7 +51,12 @@ def _get_hermes_path(profile: str, filename: str) -> str:
     if not PROFILE_NAME_REGEX.fullmatch(profile):
         raise ValueError("Invalid agent name")
     if profile != "default":
-        return os.path.join(HERMES_PROFILES_DIR, profile, filename)
+        profile_dir = os.path.join(HERMES_PROFILES_DIR, profile)
+        if not os.path.isdir(profile_dir):
+            profile_dir = os.path.join(
+                HERMES_PROFILE_STAGING_DIR, profile, "profiles", profile,
+            )
+        return os.path.join(profile_dir, filename)
     return os.path.join(HERMES_DIR, filename)
 
 
