@@ -1327,8 +1327,17 @@ def list_agents():
     return {"agents": get_hermes_agents()}
 
 
+# Serializes agent updates so fixed staging directories have one writer.
+_agent_update_lock = threading.Lock()
+
+
 @app.put("/api/v1/reload/agents")
 def update_agents(agents: list[dict] = Body(embed=True)):
+    with _agent_update_lock:
+        return _update_agents(agents)
+
+
+def _update_agents(agents: list[dict]):
     if not agents or agents[0].get("id") != "default":
         raise HTTPException(status_code=400, detail="Default agent must be first")
     if len(agents) > MAX_SANDBOX_AGENTS:
