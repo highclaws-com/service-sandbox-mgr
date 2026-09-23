@@ -21,6 +21,8 @@ from psycopg import sql
 
 from file_config import (
     PROFILE_NAME_REGEX,
+    HERMES_PROFILES_DIR,
+    HERMES_PROFILE_STAGING_DIR,
     reload_profile_configs,
     reload_hermes_env,
     get_configured_connector_providers,
@@ -314,6 +316,23 @@ def provision_profile(profile_id: str):
         "sandbox_env", "cp",
         "/home/agent/SOUL.init.md",
         f"/home/agent/.hermes/profiles/{profile_id}/SOUL.md",
+        user="agent",
+    )
+
+
+def publish_staged_profiles(profile_ids: list[str]):
+    if not profile_ids:
+        return
+    for profile_id in profile_ids:
+        os.rename(
+            os.path.join(HERMES_PROFILE_STAGING_DIR, profile_id, "profiles", profile_id),
+            os.path.join(HERMES_PROFILES_DIR, profile_id),
+        )
+    _docker_service_exec(
+        "sandbox_env", "python3", "-c",
+        "from hermes_cli.gateway_multiplex_served import "
+        "notify_multiplexer_profiles_changed; "
+        "notify_multiplexer_profiles_changed('default')",
         user="agent",
     )
 
