@@ -298,9 +298,12 @@ def _docker_service_exec(service, *args, user=None):
 
 
 def provision_profile(profile_id: str):
-    """Create a profile and seed it with the sandbox's config, hooks, plugins, and SOUL."""
+    """Create a profile in staging and seed it with the sandbox's config, hooks, plugins, and SOUL."""
+    staging_home = f"/home/agent/profile-staging/{profile_id}"
+    staging_path = f"{staging_home}/profiles/{profile_id}"
     _docker_service_exec(
-        "sandbox_env", "hermes", "profile", "create", profile_id,
+        "sandbox_env", "env", f"HERMES_HOME={staging_home}",
+        "hermes", "profile", "create", profile_id,
         "--no-alias", "--no-skills", user="agent",
     )
     copy_default_config_to_profile(profile_id)
@@ -309,13 +312,13 @@ def provision_profile(profile_id: str):
         _docker_service_exec(
             "sandbox_env", "cp", "-a",
             f"/home/agent/.hermes/{directory}/.",
-            f"/home/agent/.hermes/profiles/{profile_id}/{directory}",
+            f"{staging_path}/{directory}",
             user="agent",
         )
     _docker_service_exec(
         "sandbox_env", "cp",
         "/home/agent/SOUL.init.md",
-        f"/home/agent/.hermes/profiles/{profile_id}/SOUL.md",
+        f"{staging_path}/SOUL.md",
         user="agent",
     )
 
