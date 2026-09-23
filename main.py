@@ -1457,20 +1457,6 @@ def _update_agents(agents: list[dict]):
     # them.
     provision_callback_completed(True)
 
-    # A rename reaches running agents only from a fresh gateway process: the
-    # persona name is frozen into each cached agent's system prompt. Restart
-    # only the supervised program — a container restart would re-run the
-    # entrypoint, which deletes profiles/* if the marker above is absent.
-    if any(
-        agent["id"] in old_profiles
-        and agent.get("display_name") != old_profiles[agent["id"]]
-        for agent in agents
-    ):
-        _restart_supervisor_program(
-            "sandbox_env", HERMES_GATEWAY_PROGRAM,
-            config=SANDBOX_CORE_SUPERVISOR_CONF,
-        )
-
     return {"status": "ok"}
 
 
