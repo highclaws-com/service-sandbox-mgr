@@ -175,6 +175,12 @@ USAGE_REFRESH_TIMESTAMP_EPSILON = 2
 DOCKER_SERVICE_HEAL_MAX_RETRIES = 3
 DOCKER_SERVICE_HEAL_RETRY_SECONDS = 5
 
+# The core supervisor owns hermes-gateway. Its config is outside supervisorctl's
+# default search paths and its socket is root-only, so restarts must pass -c and
+# run as the image's default user (root).
+SANDBOX_CORE_SUPERVISOR_CONF = "/etc/supervisor/core-supervisord.conf"
+HERMES_GATEWAY_PROGRAM = "hermes-gateway"
+
 
 ########################################
 # Below are internal utility functions
@@ -413,7 +419,7 @@ def _restart_docker_service(service_name: str, stop_only: bool = False, start_on
         raise HTTPException(status_code=500, detail=err_msg)
 
 
-def _restart_supervisor_program(service_name: str, program_name: str):
+def _restart_supervisor_program(service_name: str, program_name: str, config: str = None):
     print(f"Restarting supervisor program: {service_name}/{program_name}")
     try:
         container_ids = _docker_containers(service_name)
@@ -424,10 +430,10 @@ def _restart_supervisor_program(service_name: str, program_name: str):
             raise HTTPException(status_code=500, detail=err_msg)
 
         for cid in container_ids:
-            subprocess.run(
-                ["docker", "exec", cid, "supervisorctl", "restart", program_name],
-                check=True,
-            )
+            cmd = ["docker", "exec", cid, "supervisorctl"]
+            if config:
+                cmd += ["-c", config]
+            subprocess.run([*cmd, "restart", program_name], check=True)
             print(
                 f"Successfully restarted supervisor program {program_name} "
                 f"in container {cid} ({service_name})."
@@ -1272,7 +1278,12 @@ def reload_connectors(rows: list[dict], profile: str = Query(default="default"))
         print(f"Failed to update connector config: {e}")
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
 
-    _restart_docker_service("sandbox_env")
+    # Adapters live in the gateway process and read tokens only when (re)built.
+    # Restart the program, not the container: the entrypoint deletes profiles/*
+    # when the provision marker is absent.
+    _restart_supervisor_program(
+        "sandbox_env", HERMES_GATEWAY_PROGRAM, config=SANDBOX_CORE_SUPERVISOR_CONF,
+    )
     return {"status": "ok"}
 
 
@@ -1287,7 +1298,10 @@ def delete_connectors(restart: bool = Query(default=True), profile: str = Query(
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
 
     if restart:
-        _restart_docker_service("sandbox_env")
+        _restart_supervisor_program(
+            "sandbox_env", HERMES_GATEWAY_PROGRAM,
+            config=SANDBOX_CORE_SUPERVISOR_CONF,
+        )
     return {"status": "ok"}
 
 
@@ -1309,11 +1323,16 @@ def reload_timezone(payload: dict = Body(...)):
         print(f"Failed to update timezone: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-    # Hermes and the browser consume the timezone files independently. Restart
-    # them concurrently, and keep the web_browser network namespace alive for
-    # devtool_proxy by restarting only the supervised browser process.
+    # Hermes and the browser consume the timezone files independently, so
+    # restart both concurrently. Restart only the supervised programs: a
+    # sandbox_env container restart re-runs the entrypoint, which deletes
+    # profiles/* when the provision marker is absent, and a web_browser
+    # container restart would drop the network namespace devtool_proxy uses.
     _run_concurrently([
-        (_restart_docker_service, "sandbox_env"),
+        (
+            _restart_supervisor_program,
+            "sandbox_env", HERMES_GATEWAY_PROGRAM, SANDBOX_CORE_SUPERVISOR_CONF,
+        ),
         (_restart_supervisor_program, "web_browser", "chromium"),
     ])
     return {"status": "ok"}
@@ -1427,6 +1446,20 @@ def _update_agents(agents: list[dict]):
     # requested profiles are provisioned so a later sandbox_env restart keeps
     # them.
     provision_callback_completed(True)
+
+    # A rename reaches running agents only from a fresh gateway process: the
+    # persona name is frozen into each cached agent's system prompt. Restart
+    # only the supervised program — a container restart would re-run the
+    # entrypoint, which deletes profiles/* if the marker above is absent.
+    if any(
+        agent["id"] in old_profiles
+        and agent.get("display_name") != old_profiles[agent["id"]]
+        for agent in agents
+    ):
+        _restart_supervisor_program(
+            "sandbox_env", HERMES_GATEWAY_PROGRAM,
+            config=SANDBOX_CORE_SUPERVISOR_CONF,
+        )
 
     return {"status": "ok"}
 
