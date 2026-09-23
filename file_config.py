@@ -30,6 +30,7 @@ MODEL_PROXY_HISTORY_SCHEMA = {
 }
 CODEX_PATH = os.path.join(HOST_SECRETS_DIR, "codex.json")
 HERMES_PROFILES_DIR = os.path.join(HERMES_DIR, "profiles")
+HERMES_PROFILE_STAGING_DIR = os.path.join(HERMES_DIR, "profile-staging")
 PROFILE_NAME_REGEX = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 MAX_PERSONA_PROMPT_WORDS = 800
 WORD_REGEX = re.compile(
@@ -139,6 +140,13 @@ def write_profile_api_key(profile: str):
     # Hermes resolves each profile's API_SERVER_KEY from that profile's own .env.
     with open(_get_hermes_path(profile, ".env"), "a") as f:
         f.write(f"\nAPI_SERVER_KEY={os.environ['HERMES_API_KEY']}\n")
+
+
+def cleanup_staged_profiles(profile_ids: list[str]):
+    for profile_id in profile_ids:
+        profile_dir = os.path.join(HERMES_PROFILE_STAGING_DIR, profile_id)
+        if os.path.isdir(profile_dir):
+            shutil.rmtree(profile_dir)
 
 
 def provision_callback_completed(completed=False):
