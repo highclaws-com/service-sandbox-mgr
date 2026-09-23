@@ -300,7 +300,7 @@ def _docker_service_exec(service, *args, user=None):
 
 def provision_profile(profile_id: str):
     """Prepare a profile outside profiles/ until all of its files are ready."""
-    staging_home = f"/home/agent/profile-staging/{profile_id}"
+    staging_home = f"/home/agent/.hermes/profile-staging/{profile_id}"
     staging_path = f"{staging_home}/profiles/{profile_id}"
 
     _docker_service_exec(
