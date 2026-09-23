@@ -294,6 +294,29 @@ def _docker_service_exec(service, *args, user=None):
     )
 
 
+def provision_profile(profile_id: str):
+    """Create a profile and seed it with the sandbox's config, hooks, plugins, and SOUL."""
+    _docker_service_exec(
+        "sandbox_env", "hermes", "profile", "create", profile_id,
+        "--no-alias", "--no-skills", user="agent",
+    )
+    copy_default_config_to_profile(profile_id)
+    write_profile_api_key(profile_id)
+    for directory in ("hooks", "plugins"):
+        _docker_service_exec(
+            "sandbox_env", "cp", "-a",
+            f"/home/agent/.hermes/{directory}/.",
+            f"/home/agent/.hermes/profiles/{profile_id}/{directory}",
+            user="agent",
+        )
+    _docker_service_exec(
+        "sandbox_env", "cp",
+        "/home/agent/SOUL.init.md",
+        f"/home/agent/.hermes/profiles/{profile_id}/SOUL.md",
+        user="agent",
+    )
+
+
 def _get_exited_docker_services() -> set[str]:
     manager = json.loads(subprocess.run(
         [
@@ -1301,29 +1324,6 @@ def update_persona_prompt(prompt: str = Body(embed=True), profile: str = Query(d
 @app.get("/api/v1/agents")
 def list_agents():
     return {"agents": get_hermes_agents()}
-
-
-def provision_profile(profile_id: str):
-    """Create a profile and seed it with the sandbox's config, hooks, plugins, and SOUL."""
-    _docker_service_exec(
-        "sandbox_env", "hermes", "profile", "create", profile_id,
-        "--no-alias", "--no-skills", user="agent",
-    )
-    copy_default_config_to_profile(profile_id)
-    write_profile_api_key(profile_id)
-    for directory in ("hooks", "plugins"):
-        _docker_service_exec(
-            "sandbox_env", "cp", "-a",
-            f"/home/agent/.hermes/{directory}/.",
-            f"/home/agent/.hermes/profiles/{profile_id}/{directory}",
-            user="agent",
-        )
-    _docker_service_exec(
-        "sandbox_env", "cp",
-        "/home/agent/SOUL.init.md",
-        f"/home/agent/.hermes/profiles/{profile_id}/SOUL.md",
-        user="agent",
-    )
 
 
 @app.put("/api/v1/reload/agents")
