@@ -24,6 +24,7 @@ from file_config import (
     HERMES_PROFILES_DIR,
     HERMES_PROFILE_STAGING_DIR,
     cleanup_staged_profiles,
+    clear_profile_remnants,
     reload_profile_configs,
     reload_hermes_env,
     get_configured_connector_providers,
@@ -37,7 +38,6 @@ from file_config import (
     get_hermes_timezone,
     get_hermes_agents,
     set_hermes_agent,
-    copy_default_config_to_profile,
     write_profile_api_key,
     provision_callback_completed,
 )
@@ -299,27 +299,31 @@ def _docker_service_exec(service, *args, user=None):
 
 
 def provision_profile(profile_id: str):
-    """Create a profile in staging and seed it with the sandbox's config, hooks, plugins, and SOUL."""
+    """Prepare a profile outside profiles/ until all of its files are ready."""
     staging_home = f"/home/agent/profile-staging/{profile_id}"
     staging_path = f"{staging_home}/profiles/{profile_id}"
+
     _docker_service_exec(
         "sandbox_env", "env", f"HERMES_HOME={staging_home}",
-        "hermes", "profile", "create", profile_id,
-        "--no-alias", "--no-skills", user="agent",
+        "hermes", "profile", "create", profile_id, "--no-alias", "--no-skills",
+        user="agent",
     )
-    copy_default_config_to_profile(profile_id)
-    write_profile_api_key(profile_id)
-    for directory in ("hooks", "plugins"):
-        _docker_service_exec(
-            "sandbox_env", "cp", "-a",
-            f"/home/agent/.hermes/{directory}/.",
-            f"{staging_path}/{directory}",
-            user="agent",
-        )
+
+    # Copy default config, hooks, and plugins into the staged profile.
     _docker_service_exec(
-        "sandbox_env", "cp",
-        "/home/agent/SOUL.init.md",
-        f"{staging_path}/SOUL.md",
+        "sandbox_env", "cp", "-R",
+        "/home/agent/.hermes/config.yaml",
+        "/home/agent/.hermes/hooks",
+        "/home/agent/.hermes/plugins",
+        staging_path, user="agent",
+    )
+    write_profile_api_key(profile_id)
+    _docker_service_exec(
+        "sandbox_env", "cp", "/home/agent/SOUL.init.md", f"{staging_path}/SOUL.md",
+        user="agent",
+    )
+    _docker_service_exec(
+        "sandbox_env", "touch", f"{staging_path}/profile.yaml",
         user="agent",
     )
 
@@ -328,8 +332,11 @@ def publish_staged_profiles(profile_ids: list[str]):
     if not profile_ids:
         return
     for profile_id in profile_ids:
+        clear_profile_remnants(profile_id)
         os.rename(
-            os.path.join(HERMES_PROFILE_STAGING_DIR, profile_id, "profiles", profile_id),
+            os.path.join(
+                HERMES_PROFILE_STAGING_DIR, profile_id, "profiles", profile_id,
+            ),
             os.path.join(HERMES_PROFILES_DIR, profile_id),
         )
     _docker_service_exec(

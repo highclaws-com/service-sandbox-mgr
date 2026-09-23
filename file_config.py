@@ -134,13 +134,6 @@ def set_hermes_agent(profile: str, display_name: str | None, model_rid: int | No
             f.write(content)
 
 
-def copy_default_config_to_profile(profile: str):
-    shutil.copyfile(
-        _get_hermes_path("default", "config.yaml"),
-        _get_hermes_path(profile, "config.yaml"),
-    )
-
-
 def write_profile_api_key(profile: str):
     # Hermes resolves each profile's API_SERVER_KEY from that profile's own .env.
     with open(_get_hermes_path(profile, ".env"), "a") as f:
@@ -152,6 +145,20 @@ def cleanup_staged_profiles(profile_ids: list[str]):
         profile_dir = os.path.join(HERMES_PROFILE_STAGING_DIR, profile_id)
         if os.path.isdir(profile_dir):
             shutil.rmtree(profile_dir)
+
+
+def clear_profile_remnants(profile_id: str):
+    """Remove tombstone and leftover directory left by hermes profile delete.
+
+    /host_config/hermes/profiles/.deleted/foo -> gone (else Hermes treats foo as deleted)
+    /host_config/hermes/profiles/foo/         -> gone (else os.rename fails)
+    """
+    deleted = os.path.join(HERMES_PROFILES_DIR, ".deleted", profile_id)
+    if os.path.exists(deleted):
+        os.unlink(deleted)
+    shutil.rmtree(
+        os.path.join(HERMES_PROFILES_DIR, profile_id), ignore_errors=True,
+    )
 
 
 def provision_callback_completed(completed=False):
