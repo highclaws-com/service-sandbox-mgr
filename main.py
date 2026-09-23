@@ -1390,11 +1390,12 @@ def _update_agents(agents: list[dict]):
     # then delete every non-default profile, and leave only the default profile.
     provision_callback_completed(True)
 
-    # Profile changes require a gateway restart; model-only changes do not.
-    if set(old_profiles.items()) != {
-        (agent["id"], agent.get("display_name"))
+    # Restart for renamed existing profiles to refresh cached SOUL.md names.
+    if any(
+        agent["id"] in old_profiles
+        and agent.get("display_name") != old_profiles[agent["id"]]
         for agent in agents
-    }:
+    ):
         _restart_docker_service("sandbox_env")
 
     return {"status": "ok"}
