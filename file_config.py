@@ -451,6 +451,7 @@ def reload_hermes_env(
 
     if provider == "Discord":
         env = {
+            "DISCORD_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
             "DISCORD_BOT_TOKEN": key.get("bot_token", ""),
             "DISCORD_ALLOWED_USERS": key.get("allowed_users", ""),
             "DISCORD_HOME_CHANNEL": key.get("home_channel", ""),
@@ -460,6 +461,7 @@ def reload_hermes_env(
     elif provider == "Telegram":
         allowed_users = key.get("allowed_users", "")
         env = {
+            "TELEGRAM_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
             "TELEGRAM_BOT_TOKEN": key.get("bot_token", ""),
             "TELEGRAM_ALLOWED_USERS": allowed_users,
             "TELEGRAM_HOME_CHANNEL": key.get("home_channel", "") or allowed_users,
@@ -467,6 +469,7 @@ def reload_hermes_env(
         }
     elif provider == "Slack":
         env = {
+            "SLACK_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
             "SLACK_BOT_TOKEN": key.get("bot_token", ""),
             "SLACK_APP_TOKEN": key.get("app_token", ""),
             "SLACK_ALLOWED_USERS": key.get("allowed_users", ""),
@@ -475,6 +478,7 @@ def reload_hermes_env(
         }
     elif provider == "Feishu":
         env = {
+            "FEISHU_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
             "FEISHU_CONNECTION_MODE": "websocket",
             "FEISHU_APP_ID": key.get("app_id", ""),
             "FEISHU_APP_SECRET": key.get("app_secret", ""),
@@ -484,6 +488,7 @@ def reload_hermes_env(
         }
     elif provider == "Line":
         env = {
+            "LINE_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
             "LINE_CHANNEL_ACCESS_TOKEN": key.get("channel_access_token", ""),
             "LINE_CHANNEL_SECRET": key.get("channel_secret", ""),
             "LINE_ALLOWED_USERS": key.get("allowed_users", ""),
@@ -492,6 +497,7 @@ def reload_hermes_env(
         }
     elif provider == "Photon":
         env = {
+            "PHOTON_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
             "PHOTON_PROJECT_ID": key.get("project_id", ""),
             "PHOTON_PROJECT_SECRET": key.get("project_secret", ""),
             "PHOTON_ALLOWED_USERS": key.get("allowed_users", ""),
@@ -505,7 +511,7 @@ def reload_hermes_env(
             "WEIXIN_BASE_URL": key.get("base_url", ""),
             "WEIXIN_CDN_BASE_URL": key.get("cdn_base_url", ""),
             "WEIXIN_DM_POLICY": key.get("dm_policy", ""),
-            "WEIXIN_ALLOW_ALL_USERS": key.get("allow_all_users", ""),
+            "WEIXIN_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
             "WEIXIN_ALLOWED_USERS": key.get("allowed_users", ""),
             "WEIXIN_GROUP_POLICY": key.get("group_policy", ""),
             "WEIXIN_GROUP_ALLOWED_USERS": key.get("group_allowed_users", ""),
@@ -514,9 +520,8 @@ def reload_hermes_env(
     else:
         raise NotImplementedError(f"provider '{provider}' not implemented yet.")
 
-    # Profiles have separate .env files; allow bound IM users directly so
-    # Hermes never enters its pairing flow for connector messages.
-    env["GATEWAY_ALLOW_ALL_USERS"] = "true"
+    # Connector access is platform-scoped; the profile-wide gate stays closed.
+    env["GATEWAY_ALLOW_ALL_USERS"] = "false"
 
     env_keys = set(env.keys())
     filtered_lines = []
