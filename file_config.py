@@ -457,6 +457,7 @@ def reload_hermes_env(
             "DISCORD_HOME_CHANNEL": key.get("home_channel", ""),
             "DISCORD_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Home",
             "DISCORD_ALLOWED_CHANNELS": key.get("allowed_channels", ""),
+            "DISCORD_ALLOWED_ROLES": key.get("allowed_roles", ""),
         }
     elif provider == "Telegram":
         allowed_users = key.get("allowed_users", "")
