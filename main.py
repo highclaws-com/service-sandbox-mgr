@@ -27,7 +27,7 @@ from file_config import (
     clear_profile_remnants,
     reload_profile_configs,
     reload_hermes_env,
-    get_configured_connector_providers,
+    get_configured_connectors,
     get_model_proxy_history,
     flush_model_proxy_history,
     get_browser_egress,
@@ -733,10 +733,18 @@ def get_overview():
         overview["search"] = {}
 
     try:
-        providers = set()
-        for agent in get_hermes_agents():
-            providers.update(get_configured_connector_providers(agent["id"]))
-        overview["connectors"] = {"providers": sorted(providers)}
+        items = []
+        for agent in overview["agents"].get("items", []):
+            for connector in get_configured_connectors(agent["id"]):
+                items.append({
+                    **connector,
+                    "profile_id": agent["id"],
+                    "profile_display_name": agent["display_name"],
+                })
+        overview["connectors"] = {
+            "providers": sorted(set(item["provider"] for item in items)),
+            "items": items,
+        }
     except HTTPException as e:
         overview["connectors"] = {"status": "error", "detail": e.detail}
     except Exception as e:
@@ -1263,8 +1271,7 @@ def get_modelproxy_history():
 
 @app.get("/api/v1/connectors")
 def get_connectors(profile: str = Query(default="default")):
-    providers = get_configured_connector_providers(profile)
-    return {"providers": providers}
+    return {"items": get_configured_connectors(profile)}
 
 
 @app.post("/api/v1/reload/connectors")
@@ -1301,8 +1308,8 @@ def reload_connectors(rows: list[dict], profile: str = Query(default="default"))
 def delete_connectors(restart: bool = Query(default=True), profile: str = Query(default="default")):
     print("Received delete for connectors")
     try:
-        for provider in get_configured_connector_providers(profile):
-            reload_hermes_env(provider, prefix="# ", profile=profile)
+        for connector in get_configured_connectors(profile):
+            reload_hermes_env(connector["provider"], prefix="# ", profile=profile)
     except Exception as e:
         print(f"Failed to delete connector config: {e}")
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")

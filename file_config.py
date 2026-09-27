@@ -541,29 +541,34 @@ def reload_hermes_env(
         f.writelines(lines)
 
 
-def get_configured_connector_providers(profile: str = "default") -> list:
-    providers = []
+def get_configured_connectors(profile: str = "default") -> list[dict]:
     try:
         with open(_get_hermes_path(profile, ".env"), "r") as f:
             lines = f.readlines()
-        for line in lines:
-            if line.startswith("DISCORD_"):
-                providers.append("Discord")
-            elif line.startswith("TELEGRAM_"):
-                providers.append("Telegram")
-            elif line.startswith("SLACK_"):
-                providers.append("Slack")
-            elif line.startswith("FEISHU_"):
-                providers.append("Feishu")
-            elif line.startswith("LINE_"):
-                providers.append("Line")
-            elif line.startswith("WEIXIN_"):
-                providers.append("Weixin")
-            elif line.startswith("PHOTON_"):
-                providers.append("Photon")
-    except Exception:
-        pass
-    return list(set(providers))
+    except FileNotFoundError:
+        lines = []
+    envkey2provider = {
+        "DISCORD_BOT_TOKEN": "Discord",
+        "TELEGRAM_BOT_TOKEN": "Telegram",
+        "SLACK_BOT_TOKEN": "Slack",
+        "FEISHU_APP_ID": "Feishu",
+        "LINE_CHANNEL_ACCESS_TOKEN": "Line",
+        "WEIXIN_TOKEN": "Weixin",
+        "PHOTON_PROJECT_ID": "Photon",
+    }
+    connectors = {}
+    for line in lines:
+        name, separator, value = line.partition("=")
+        provider = envkey2provider.get(name.strip())
+        if not separator or provider is None:
+            continue
+        value = value.strip().strip("\"'")
+        redacted_key = f"{value[:4]}…{value[-4:]}" if len(value) > 8 else value
+        connectors[provider] = {
+            "provider": provider,
+            "redacted_key": redacted_key,
+        }
+    return list(connectors.values())
 
 
 # Timezone is shared by every agent in the sandbox.
