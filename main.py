@@ -1278,6 +1278,11 @@ def get_connectors(profile: str = Query(default="default")):
 def reload_connectors(
     profiles: list[dict],
 ):
+    with _agent_update_lock:
+        return _reload_connectors(profiles)
+
+
+def _reload_connectors(profiles: list[dict]):
     print(f"Received reload for connectors: {len(profiles)} profiles")
 
     try:
@@ -1316,6 +1321,11 @@ def get_timezone():
 
 @app.post("/api/v1/reload/timezone")
 def reload_timezone(payload: dict = Body(...)):
+    with _agent_update_lock:
+        return _reload_timezone(payload)
+
+
+def _reload_timezone(payload: dict):
     try:
         update_hermes_timezone(payload.get("timezone") or "")
     except Exception as e:
@@ -1360,6 +1370,11 @@ def get_persona_prompt(profile: str = Query(default="default")):
 
 @app.put("/api/v1/prompt/persona")
 def update_persona_prompt(profiles: list[dict]):
+    with _agent_update_lock:
+        return _update_persona_prompt(profiles)
+
+
+def _update_persona_prompt(profiles: list[dict]):
     try:
         results = [
             {
