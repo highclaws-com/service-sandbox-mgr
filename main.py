@@ -1275,22 +1275,21 @@ def get_connectors(profile: str = Query(default="default")):
 
 
 @app.post("/api/v1/reload/connectors")
-def reload_connectors(rows: list[dict], profile: str = Query(default="default")):
-    print(f"Received reload for connectors: {len(rows)} items")
+def reload_connectors(
+    profiles: list[dict],
+):
+    print(f"Received reload for connectors: {len(profiles)} profiles")
 
     try:
-        for row in rows:
-            provider = row.get("provider")
-            auth_method = row.get("auth_method", "token")
-            key = row.get("key")
-
-            if not all([provider, key]):
-                raise HTTPException(
-                    status_code=400,
-                    detail="Missing provider or connector key in one of the rows",
+        for item in profiles:
+            profile = item["profile_id"]
+            for connector in get_configured_connectors(profile):
+                reload_hermes_env(connector["provider"], prefix="# ", profile=profile)
+            for row in item["rows"]:
+                reload_hermes_env(
+                    row["provider"], row.get("auth_method", "token"),
+                    row["key"], profile=profile,
                 )
-
-            reload_hermes_env(provider, auth_method, key, profile=profile)
     except Exception as e:
         print(f"Failed to update connector config: {e}")
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
@@ -1299,26 +1298,9 @@ def reload_connectors(rows: list[dict], profile: str = Query(default="default"))
     # Restart the program, not the container: the entrypoint deletes profiles/*
     # when the provision marker is absent.
     _restart_supervisor_program(
-        "sandbox_env", HERMES_GATEWAY_PROGRAM, config=SANDBOX_CORE_SUPERVISOR_CONF,
+        "sandbox_env", HERMES_GATEWAY_PROGRAM,
+        config=SANDBOX_CORE_SUPERVISOR_CONF,
     )
-    return {"status": "ok"}
-
-
-@app.delete("/api/v1/reload/connectors")
-def delete_connectors(restart: bool = Query(default=True), profile: str = Query(default="default")):
-    print("Received delete for connectors")
-    try:
-        for connector in get_configured_connectors(profile):
-            reload_hermes_env(connector["provider"], prefix="# ", profile=profile)
-    except Exception as e:
-        print(f"Failed to delete connector config: {e}")
-        raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
-
-    if restart:
-        _restart_supervisor_program(
-            "sandbox_env", HERMES_GATEWAY_PROGRAM,
-            config=SANDBOX_CORE_SUPERVISOR_CONF,
-        )
     return {"status": "ok"}
 
 
@@ -1377,15 +1359,24 @@ def get_persona_prompt(profile: str = Query(default="default")):
 
 
 @app.put("/api/v1/prompt/persona")
-def update_persona_prompt(prompt: str = Body(embed=True), profile: str = Query(default="default")):
+def update_persona_prompt(profiles: list[dict]):
     try:
-        result = update_hermes_persona_prompt(prompt, profile)
+        results = [
+            {
+                "profile_id": item["profile_id"],
+                **update_hermes_persona_prompt(
+                    item["prompt"],
+                    item["profile_id"],
+                ),
+            }
+            for item in profiles
+        ]
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to update persona prompt: {e}")
 
-    return {"status": "ok", **result}
+    return {"status": "ok", "items": results}
 
 
 @app.get("/api/v1/agents")
