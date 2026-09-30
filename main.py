@@ -1470,6 +1470,16 @@ def _update_agents(agents: list[dict]):
     # them.
     provision_callback_completed(True)
 
+    # Drop event rows of profiles that no longer exist. The full list is sent
+    # every time, so a failed request is corrected by the next agent update.
+    req = urllib.request.Request(
+        f"{EVENT_API_BASE_URL}/api/v1/profiles",
+        data=json.dumps([agent["id"] for agent in agents]).encode(),
+        headers={"Content-Type": "application/json"},
+        method="DELETE",
+    )
+    urllib.request.urlopen(req, timeout=EVENT_API_TIMEOUT_SECONDS).close()
+
     return {"status": "ok"}
 
 
