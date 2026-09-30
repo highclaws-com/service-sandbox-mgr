@@ -1274,7 +1274,7 @@ def get_connectors(profile: str = Query(default="default")):
     return {"items": get_configured_connectors(profile)}
 
 
-@app.post("/api/v1/reload/connectors")
+@app.put("/api/v1/reload/connectors")
 def reload_connectors(
     profiles: list[dict],
 ):
