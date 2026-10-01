@@ -661,11 +661,24 @@ async def lifespan(app: FastAPI):
 ###########################
 # Below are API handlers
 ###########################
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(
+    title="Sandbox Manager API",
+    description=(
+        "Manage this sandbox's worktrees, browser, egress, databases and agents. "
+        "The user can also perform these operations from the sandbox console. "
+        "Request bodies are JSON."
+    ),
+    openapi_url="/openapi.json",
+    lifespan=lifespan,
+)
 
 
 @app.get("/api/v1/ready")
 def is_ready():
+    """Check storage readiness. Returns status:string.
+
+    503: storage is not mounted.
+    """
     if not _check_jfs_mounted():
         raise HTTPException(status_code=503, detail="JFS mount point not found!")
     else:
@@ -674,6 +687,11 @@ def is_ready():
 
 @app.post("/api/v1/restart")
 def restart_sandbox():
+    """Restart the agent container, ending the current agent session.
+
+    Returns status:string.
+    409: provisioning is still in progress.
+    """
     # The entrypoint wipes profiles/* when the provision marker is absent, so
     # a user-triggered restart is only safe once provisioning completed.
     if not provision_callback_completed():
@@ -684,6 +702,10 @@ def restart_sandbox():
 
 @app.get("/api/v1/overview")
 def get_overview():
+    """Read aggregate status of worktrees, browser, db, agents, connectors, etc.
+
+    A section that fails becomes {status: "error", detail: string}.
+    """
     overview = {}
 
     try:
@@ -769,6 +791,12 @@ def get_overview():
 
 @app.get("/api/v1/disks")
 def list_disks():
+    """List worktrees: status:string, capacity_bytes:integer, disks:array.
+
+    Each worktree has name:string, created_at:string, last_accessed_at:string,
+    usage_bytes:integer.
+    503: storage is not mounted.
+    """
     if not _check_jfs_mounted():
         raise HTTPException(status_code=503, detail="JFS mount point not found!")
 
@@ -815,6 +843,11 @@ def list_disks():
 
 @app.post("/api/v1/disk/{name}")
 def create_disk(name: str):
+    """Create a worktree. Returns status:string, name:string.
+
+    400: invalid name (1-32 letters, digits, _, space or -).
+    409: worktree already exists.
+    """
     if not _is_valid_disk_name(name):
         raise HTTPException(status_code=400, detail="Invalid disk name.")
 
@@ -843,6 +876,11 @@ def create_disk(name: str):
 
 @app.post("/api/v1/clone/{old}/{new}")
 def clone_disk(old: str, new: str):
+    """Clone worktree old to new. Returns status:string, old:string, new:string.
+
+    400: invalid name. 404: old does not exist. 409: new already exists.
+    500: clone failed.
+    """
     if not _is_valid_disk_name(old) or not _is_valid_disk_name(new):
         raise HTTPException(status_code=400, detail="Invalid disk name.")
 
@@ -885,6 +923,10 @@ def clone_disk(old: str, new: str):
 
 @app.post("/api/v1/rename/{old}/{new}")
 def rename_disk(old: str, new: str):
+    """Rename worktree old to new. Returns status:string, old:string, new:string.
+
+    400: invalid name. 404: old does not exist. 409: new already exists.
+    """
     if not _is_valid_disk_name(old) or not _is_valid_disk_name(new):
         raise HTTPException(status_code=400, detail="Invalid disk name.")
 
@@ -911,6 +953,11 @@ def rename_disk(old: str, new: str):
 
 @app.delete("/api/v1/disk/{name}")
 def delete_disk(name: str):
+    """Delete a worktree. Returns status:string, deleted:string.
+
+    Contents are removed in the background.
+    400: invalid name. 404: worktree does not exist.
+    """
     if not _is_valid_disk_name(name):
         raise HTTPException(status_code=400, detail="Invalid disk name.")
 
@@ -930,6 +977,10 @@ def delete_disk(name: str):
 
 @app.get("/api/v1/rsync/token")
 def get_rsync_token():
+    """Read the sync token. Returns status:string, token:string.
+
+    404: token not found.
+    """
     if not os.path.exists(RSYNC_SECRETS_FILE):
         raise HTTPException(status_code=404, detail="Secrets file not found.")
 
@@ -946,6 +997,11 @@ def get_rsync_token():
 
 @app.post("/api/v1/rsync/token")
 def rotate_rsync_token():
+    """Rotate the sync token and restart WebDAV and file API services.
+
+    Returns status:string, token:string.
+    500: rotation or restart failed.
+    """
     new_token = secrets.token_hex(16)
     try:
         with open(RSYNC_SECRETS_FILE, "r") as f:
@@ -971,6 +1027,11 @@ def rotate_rsync_token():
 
 @app.get("/api/v1/browser/tabs")
 def get_browser_tabs():
+    """Read browser tabs. Returns status:string, tab_count:integer, top_tabs:array.
+
+    Each tab has id:string, title:string, url:string, faviconUrl:string.
+    500: browser is unreachable.
+    """
     try:
         req = urllib.request.Request(
             f"{BROWSER_CDP_URL}/json/list", headers={"Host": "localhost"}
@@ -1001,6 +1062,10 @@ def get_browser_tabs():
 
 @app.delete("/api/v1/browser/tabs")
 def close_browser_tabs():
+    """Close all tabs in the shared browser. Returns status:string.
+
+    500: browser is unreachable.
+    """
     try:
         req = urllib.request.Request(
             f"{BROWSER_CDP_URL}/json/list", headers={"Host": "localhost"}
@@ -1039,6 +1104,10 @@ def close_browser_tabs():
 
 @app.put("/api/v1/browser")
 def start_browser():
+    """Start or restart the browser. Returns done:boolean.
+
+    500: restart failed.
+    """
     _restart_docker_service("web_browser")
     _restart_docker_service("devtool_proxy")
     return {"done": True}
@@ -1046,6 +1115,10 @@ def start_browser():
 
 @app.delete("/api/v1/browser")
 def stop_browser():
+    """Stop the browser. Returns done:boolean.
+
+    500: stop failed.
+    """
     _restart_docker_service("devtool_proxy", stop_only=True)
     _restart_docker_service("web_browser", stop_only=True)
     return {"done": True}
@@ -1053,18 +1126,31 @@ def stop_browser():
 
 @app.put("/api/v1/guacamole")
 def start_guacamole():
+    """Start or restart the remote desktop service. Returns done:boolean.
+
+    500: restart failed.
+    """
     _restart_docker_service("guacamole")
     return {"done": True}
 
 
 @app.delete("/api/v1/guacamole")
 def stop_guacamole():
+    """Stop the remote desktop service. Returns done:boolean.
+
+    500: stop failed.
+    """
     _restart_docker_service("guacamole", stop_only=True)
     return {"done": True}
 
 
 @app.post("/api/v1/db/{name}")
 def create_user_db(name: str):
+    """Create database db_{name} with its own user.
+
+    Returns status, username, db_name, password, db_host (strings), db_port:integer.
+    400: invalid name. 403: database limit reached. 409: database already exists.
+    """
     if not DB_PASSWORD:
         raise HTTPException(status_code=500, detail="Database credentials not configured in manager")
 
@@ -1118,6 +1204,10 @@ def create_user_db(name: str):
 
 @app.delete("/api/v1/db/{name}")
 def delete_user_db(name: str):
+    """Delete database db_{name} and its user. Returns status:string, db_name:string.
+
+    404: database not found. 500: drop failed, e.g. it is still in use.
+    """
     if not DB_PASSWORD:
         raise HTTPException(status_code=500, detail="Database credentials not configured in manager")
 
@@ -1149,6 +1239,12 @@ def delete_user_db(name: str):
 
 @app.get("/api/v1/db")
 def list_db_and_tables():
+    """List databases: status:string, total:integer, items:array.
+
+    Each item has db_host, username, db_name, password (strings), db_port:integer,
+    created_at:string|null, tables:array of strings.
+    tables is empty when a database cannot be read.
+    """
     if not DB_PASSWORD:
         raise HTTPException(status_code=500, detail="Database credentials not configured in manager")
 
@@ -1202,12 +1298,29 @@ def list_db_and_tables():
 
 @app.get("/api/v1/browser/egress-connect")
 def get_browser_egress_connect():
+    """Read the egress WireGuard connection.
+
+    Returns status:string, wg_local_public_key:string, browser_egress_wg_ip:string,
+    allowed_ips:string, wg_remote_public_key:string|null,
+    latest_handshake:integer, healthy:boolean.
+    """
     _, state = _get_browser_egress_connect()
     return {"status": "ok", **state}
 
 
 @app.post("/api/v1/browser/egress-connect")
-def update_browser_egress_connect(payload: dict = Body(...)):
+def update_browser_egress_connect(payload: dict = Body(
+    ...,
+    json_schema_extra={
+        "properties": {"public_key": {"type": "string"}},
+        "required": ["public_key"],
+    },
+)):
+    """Set the egress device's WireGuard public key.
+
+    Returns the same fields as GET; healthy may still be false.
+    400: public_key is missing or invalid.
+    """
     new_public_key = str(payload.get("public_key", "")).strip()
     if not new_public_key:
         raise HTTPException(status_code=400, detail="Missing public_key")
@@ -1241,11 +1354,20 @@ def update_browser_egress_connect(payload: dict = Body(...)):
 
 @app.get("/api/v1/browser/egress-switch")
 def get_browser_egress_switch():
+    """Read the egress switch.
+
+    Returns status:string, enabled:boolean, wg_ip:string|null.
+    """
     return {"status": "ok", **get_browser_egress()}
 
 
 @app.put("/api/v1/browser/egress-switch")
 def update_browser_egress_switch():
+    """Switch egress on; restarts the browser.
+
+    Returns status:string, enabled:boolean, wg_ip:string|null.
+    500: restart failed.
+    """
     state = set_browser_egress(BROWSER_EGRESS_WG_IP)
     _run_concurrently([
         (_restart_docker_service, "proxy"),
@@ -1256,6 +1378,11 @@ def update_browser_egress_switch():
 
 @app.delete("/api/v1/browser/egress-switch")
 def delete_browser_egress_switch():
+    """Switch egress off; restarts the browser.
+
+    Returns status:string, enabled:boolean, wg_ip:null.
+    500: restart failed.
+    """
     state = set_browser_egress(None)
     _run_concurrently([
         (_restart_docker_service, "proxy"),
@@ -1266,18 +1393,50 @@ def delete_browser_egress_switch():
 
 @app.get("/api/v1/modelproxy/history")
 def get_modelproxy_history():
+    """Read model token usage.
+
+    Returns status:string, requests_total, prompt_tokens_total,
+    completion_tokens_total, total_tokens_used (integers), and history with
+    input_tokens:integer, output_tokens:integer.
+    """
     return {"status": "ok", **get_model_proxy_history()}
 
 
 @app.get("/api/v1/connectors")
 def get_connectors(profile: str = Query(default="default")):
+    """List a profile's connectors.
+
+    Returns items:array of {provider:string, redacted_key:string}.
+    """
     return {"items": get_configured_connectors(profile)}
 
 
 @app.put("/api/v1/reload/connectors")
 def reload_connectors(
-    profiles: list[dict],
+    profiles: list[dict] = Body(..., json_schema_extra={
+        "items": {"type": "object", "required": ["profile_id", "rows"],
+            "properties": {
+                "profile_id": {"type": "string"},
+                "rows": {"type": "array", "items": {
+                    "type": "object", "required": ["provider", "key"],
+                    "properties": {
+                        "provider": {"type": "string", "enum": [
+                            "Discord", "Telegram", "Slack", "Feishu",
+                            "Line", "Photon", "Weixin",
+                        ]},
+                        "auth_method": {"type": "string", "default": "token"},
+                        "key": {"type": "object", "additionalProperties": True,
+                            "examples": [{"bot_token": "..."}]},
+                    },
+                }},
+            }},
+    }),
 ):
+    """Replace connectors of the given profiles; restarts the agent gateway.
+
+    Returns status:string.
+    500: config update or restart failed.
+    """
     with _agent_update_lock:
         return _reload_connectors(profiles)
 
@@ -1311,6 +1470,10 @@ def _reload_connectors(profiles: list[dict]):
 
 @app.get("/api/v1/timezone")
 def get_timezone():
+    """Read the timezone. Returns timezone:string.
+
+    404: agent config not found.
+    """
     try:
         return get_hermes_timezone()
     except FileNotFoundError:
@@ -1320,7 +1483,14 @@ def get_timezone():
 
 
 @app.post("/api/v1/reload/timezone")
-def reload_timezone(payload: dict = Body(...)):
+def reload_timezone(payload: dict = Body(..., json_schema_extra={
+    "properties": {"timezone": {"type": "string", "examples": ["Asia/Tokyo"]}},
+})):
+    """Set the timezone; restarts the agent gateway and browser.
+
+    Returns status:string.
+    500: update or restart failed.
+    """
     with _agent_update_lock:
         return _reload_timezone(payload)
 
@@ -1348,7 +1518,13 @@ def _reload_timezone(payload: dict):
 
 
 @app.post("/api/v1/reload/locale")
-def reload_locale(payload: dict = Body(...)):
+def reload_locale(payload: dict = Body(..., json_schema_extra={
+    "properties": {"locale": {"type": "string"}},
+})):
+    """Recreate the tutorial worktree in the given locale. Returns status:string.
+
+    Tutorial failures are only logged; the response is still ok.
+    """
     locale_str = payload.get("locale") or ""
     try:
         init_tutorial_disk(locale_str)
@@ -1360,6 +1536,11 @@ def reload_locale(payload: dict = Body(...)):
 
 @app.get("/api/v1/prompt/persona")
 def get_persona_prompt(profile: str = Query(default="default")):
+    """Read a profile's persona prompt.
+
+    Returns prompt:string, word_count:integer, word_limit:integer.
+    404: persona file not found.
+    """
     try:
         return get_hermes_persona_prompt(profile)
     except FileNotFoundError:
@@ -1369,7 +1550,17 @@ def get_persona_prompt(profile: str = Query(default="default")):
 
 
 @app.put("/api/v1/prompt/persona")
-def update_persona_prompt(profiles: list[dict]):
+def update_persona_prompt(profiles: list[dict] = Body(..., json_schema_extra={
+    "items": {"type": "object", "required": ["profile_id", "prompt"],
+        "properties": {"profile_id": {"type": "string"},
+            "prompt": {"type": "string"}}},
+})):
+    """Update persona prompts of the given profiles.
+
+    Returns status:string, items:array of {profile_id:string, word_count:integer,
+    word_limit:integer}.
+    400: a prompt is empty or over the word limit.
+    """
     with _agent_update_lock:
         return _update_persona_prompt(profiles)
 
@@ -1396,6 +1587,11 @@ def _update_persona_prompt(profiles: list[dict]):
 
 @app.get("/api/v1/agents")
 def list_agents():
+    """List agent profiles: agents:array.
+
+    Each has id:string, display_name:string|null, model_rid:integer|null,
+    model:object|null.
+    """
     return {"agents": get_hermes_agents()}
 
 
@@ -1404,7 +1600,29 @@ _agent_update_lock = threading.Lock()
 
 
 @app.put("/api/v1/reload/agents")
-def update_agents(agents: list[dict] = Body(embed=True)):
+def update_agents(agents: list[dict] = Body(embed=True, json_schema_extra={
+    "items": {"type": "object", "required": ["id", "model"], "properties": {
+        "id": {"type": "string", "description": "First must be default."},
+        "display_name": {"type": ["string", "null"]},
+        "model_rid": {"type": ["integer", "null"]},
+        "model": {"type": ["object", "null"],
+            "required": ["provider", "model_id", "key"], "properties": {
+                "provider": {"type": "string"},
+                "model_id": {"type": "string"},
+                "auth_method": {"type": "string", "default": "token"},
+                "upstream_overwrite": {"type": "string",
+                    "examples": ["openai:https://api.example.com/v1"]},
+                "key": {"type": "object", "additionalProperties": True,
+                    "examples": [{"key": "..."}]},
+            }},
+    }},
+})):
+    """Replace the full agent list; omitted profiles are deleted.
+
+    Restarts the model proxy. Returns status:string.
+    400: first agent is not default, too many agents, invalid or duplicate ID.
+    500: update failed.
+    """
     with _agent_update_lock:
         return _update_agents(agents)
 
