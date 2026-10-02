@@ -709,6 +709,12 @@ def get_overview():
     overview = {}
 
     try:
+        with urllib.request.urlopen("http://sandbox_env:8089/", timeout=1) as response:
+            overview["homepage"] = "live" if response.status == 200 else "offline"
+    except (urllib.error.URLError, OSError):
+        overview["homepage"] = "offline"
+
+    try:
         overview["disks"] = list_disks()
     except HTTPException as e:
         overview["disks"] = {"status": "error", "detail": e.detail}
