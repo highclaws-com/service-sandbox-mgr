@@ -511,7 +511,7 @@ def reload_hermes_env(
             "WEIXIN_TOKEN": key.get("token", ""),
             "WEIXIN_BASE_URL": key.get("base_url", ""),
             "WEIXIN_CDN_BASE_URL": key.get("cdn_base_url", ""),
-            "WEIXIN_DM_POLICY": key.get("dm_policy", ""),
+            "WEIXIN_DM_POLICY": key.get("dm_policy", "open"),
             "WEIXIN_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
             "WEIXIN_ALLOWED_USERS": key.get("allowed_users", ""),
             "WEIXIN_GROUP_POLICY": key.get("group_policy", ""),
