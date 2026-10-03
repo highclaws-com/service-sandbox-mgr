@@ -8,7 +8,6 @@ import threading
 import time
 import json
 import shutil
-import base64
 import urllib.request
 import urllib.error
 from concurrent.futures import ThreadPoolExecutor
@@ -860,14 +859,6 @@ def create_disk(name: str):
     full_path = os.path.join(DISKS_DIR, name)
     birth_marker = os.path.join(BIRTH_DIR, name)
     if os.path.exists(full_path):
-        # touch the disk (for updating timestamp of the pre-built disk)
-        try:
-            open(birth_marker, "a").close()
-            os.utime(birth_marker)
-            os.utime(full_path)
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
-
         raise HTTPException(status_code=409, detail="Disk exists")
 
     try:
@@ -1523,23 +1514,6 @@ def _reload_timezone(payload: dict):
     return {"status": "ok"}
 
 
-@app.post("/api/v1/reload/locale")
-def reload_locale(payload: dict = Body(..., json_schema_extra={
-    "properties": {"locale": {"type": "string"}},
-})):
-    """Recreate the tutorial worktree in the given locale. Returns status:string.
-
-    Tutorial failures are only logged; the response is still ok.
-    """
-    locale_str = payload.get("locale") or ""
-    try:
-        init_tutorial_disk(locale_str)
-    except Exception as e:
-        print(f"Failed to update locale: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-    return {"status": "ok"}
-
-
 @app.get("/api/v1/prompt/persona")
 def get_persona_prompt(profile: str = Query(default="default")):
     """Read a profile's persona prompt.
@@ -1756,17 +1730,6 @@ def track_provision_job(api_prefix, job_id, jwt_cookie_name, jwt, timeout_second
     return False
 
 
-def decode_jwt_uid(token):
-    try:
-        payload_segment = token.split(".")[1]
-        payload_segment += "=" * (-len(payload_segment) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(payload_segment))
-        return int(payload["uid"])
-    except Exception as e:
-        print(f"Failed to decode JWT uid: {e}")
-        return None
-
-
 def ready_loopback(agents):
     global provision_callback_error
 
@@ -1795,24 +1758,11 @@ def ready_loopback(agents):
         set_loopback_error(f"provision callback skipped; missing env vars: {', '.join(missing)}")
         return
 
-    uid = decode_jwt_uid(jwt)
-    if uid is None:
-        set_loopback_error("failed to decode SANDBOX_JWT uid")
-        return
-
-    if uid == 1:
-        url = f"{api_prefix}/api/v1/sandbox/rename/{provision_id}/__prebuilt__"
-        data = None
-        method = "POST"
-    else:
-        url = f"{api_prefix}/api/v1/sandbox/agents/{provision_id}"
-        data = json.dumps({"agents": agents}).encode("utf-8")
-        method = "PUT"
-
-    req = urllib.request.Request(url, data=data, method=method)
+    url = f"{api_prefix}/api/v1/sandbox/agents/{provision_id}"
+    data = json.dumps({"agents": agents}).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="PUT")
     req.add_header("Cookie", f"{jwt_cookie_name}={jwt}")
-    if data is not None:
-        req.add_header("Content-Type", "application/json")
+    req.add_header("Content-Type", "application/json")
     for i in range(30):
         try:
             print('[callback]', req)
@@ -1821,13 +1771,11 @@ def ready_loopback(agents):
                 callback_payload = json.loads(body) if body else {}
                 print(f"Callback successful: {response.status}, payload: {callback_payload}")
 
-                # An agent callback returns a reload job whose agents handler
-                # marks readiness. A prebuilt callback has no job, so it marks
-                # readiness here after the rename succeeds.
-                if reload_job_id := callback_payload.get("reload_job_id"):
-                    if not track_provision_job(api_prefix, reload_job_id, jwt_cookie_name, jwt):
-                        set_loopback_error(f"reload job failed or timed out: {reload_job_id}")
-                        return
+                # The agent callback returns the reload job for initial agents.
+                reload_job_id = callback_payload["reload_job_id"]
+                if not track_provision_job(api_prefix, reload_job_id, jwt_cookie_name, jwt):
+                    set_loopback_error(f"reload job failed or timed out: {reload_job_id}")
+                    return
                 provision_callback_completed(True)
                 return
 
