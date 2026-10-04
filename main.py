@@ -1681,6 +1681,42 @@ def _update_agents(agents: list[dict]):
     return {"status": "ok"}
 
 
+@app.put("/api/v1/agents/restore")
+def restore_agents(path: str = Body(embed=True)):
+    """Restore a `hermes backup` zip on a fresh sandbox, dropping models and
+    connectors so the user sets them again in the UI. Returns status:string.
+
+    Stops the agents during the restore; the calling agent's turn ends, so
+    tell the user before calling.
+    400: not a .zip file. 404: backup file not found.
+    """
+    if not path.lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="Backup must be a .zip file")
+    try:
+        _docker_service_exec("sandbox_env", "test", "-f", path, user="agent")
+    except subprocess.CalledProcessError as e:
+        if e.returncode == 1:
+            raise HTTPException(status_code=404, detail="Backup file not found") from e
+        raise
+    supervisorctl = ["supervisorctl", "-c", SANDBOX_CORE_SUPERVISOR_CONF]
+    with _agent_update_lock:
+        # Stop the gateway to prevent concurrent writes while restoring state.db.
+        _docker_service_exec(
+            "sandbox_env", *supervisorctl, "stop", HERMES_GATEWAY_PROGRAM,
+        )
+        _docker_service_exec(
+            "sandbox_env", "hermes", "import", "--force", path, user="agent",
+        )
+        agents = [
+            {**agent, "model_rid": None, "model": None}
+            for agent in get_hermes_agents()
+        ]
+        _update_agents(agents)
+        return _reload_connectors(
+            [{"profile_id": agent["id"], "rows": []} for agent in agents]
+        )
+
+
 ##############################################
 # Below are initialization process functions
 ##############################################
