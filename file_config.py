@@ -13,11 +13,12 @@ CLAWSHELL_CONFIG_PATH = "/host_config/clawshell.toml"
 HERMES_DIR = "/host_config/hermes"
 MODEL_PROXY_STATS_FILE = os.environ.get("MODEL_PROXY_STATS_FILE", "/mnt/clawshell/stats.json")
 MODEL_PROXY_HISTORY_FILE = os.environ.get("MODEL_PROXY_HISTORY_FILE", "/mnt/clawshell/history.json")
+
 # Records whether the provision callback has ever completed successfully.
 PROVISION_CALLBACK_MARKER = os.environ.get(
-    "PROVISION_CALLBACK_MARKER",
-    "/mnt/jfs/supervisor/provision_callback_completed",
+    "PROVISION_CALLBACK_MARKER", f"{HERMES_DIR}/provision_callback_completed",
 )
+
 BROWSER_EGRESS_CONFIG_FILE = os.environ.get(
     "BROWSER_EGRESS_CONFIG_FILE", "/mnt/browser_egress/wg_ip"
 )
