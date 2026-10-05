@@ -55,7 +55,7 @@ GUACAMOLE_DB_USER = os.environ["GUACAMOLE_DB_USER"]
 GUACAMOLE_DB_PASSWORD = os.environ["GUACAMOLE_DB_PASSWORD"]
 
 
-def get_db_connection(autocommit=False):
+def _get_db_connection(autocommit=False):
     return psycopg.connect(
         host=DB_HOST,
         port=DB_PORT,
@@ -68,7 +68,7 @@ def get_db_connection(autocommit=False):
 
 def _create_scoped_db(db_name, username, password):
     """Create a role and a database it owns. Idempotent."""
-    with get_db_connection(autocommit=True) as conn:
+    with _get_db_connection(autocommit=True) as conn:
         if not conn.execute(
             "SELECT 1 FROM pg_roles WHERE rolname = %s", (username,)
         ).fetchone():
@@ -92,9 +92,9 @@ def _create_scoped_db(db_name, username, password):
         )
 
 
-def init_db():
+def _init_db():
     try:
-        with get_db_connection(autocommit=True) as conn:
+        with _get_db_connection(autocommit=True) as conn:
             conn.execute('''
                 CREATE TABLE IF NOT EXISTS "CustomDatabase" (
                     id SERIAL PRIMARY KEY,
@@ -303,7 +303,7 @@ def _docker_service_exec(service, *args, user=None):
     )
 
 
-def provision_profile(profile_id: str):
+def _provision_profile(profile_id: str):
     """Prepare a profile outside profiles/ until all of its files are ready."""
     staging_home = f"/home/agent/profile-staging/{profile_id}"
     staging_path = f"{staging_home}/profiles/{profile_id}"
@@ -333,7 +333,7 @@ def provision_profile(profile_id: str):
     )
 
 
-def publish_staged_profiles(profile_ids: list[str]):
+def _publish_staged_profiles(profile_ids: list[str]):
     if not profile_ids:
         return
     for profile_id in profile_ids:
@@ -495,7 +495,7 @@ def _get_browser_egress_connect():
 ###################################
 # Below are monitoring functions
 ###################################
-def monitor_indexing():
+def _monitor_indexing():
     global search_status
 
     while not shutdown_event.is_set():
@@ -517,7 +517,7 @@ def monitor_indexing():
                 time.sleep(1)
 
 
-def monitor_disk_usage():
+def _monitor_disk_usage():
     while not shutdown_event.is_set():
         try:
             with disk_access_lock:
@@ -554,7 +554,7 @@ def monitor_disk_usage():
             time.sleep(30)
 
 
-def monitor_disk_activity():
+def _monitor_disk_activity():
     global longrun_process
     disks_inode = None
     while not disks_inode and not shutdown_event.is_set():
@@ -596,7 +596,7 @@ def monitor_disk_activity():
         time.sleep(2)
 
 
-def recover_stopped_docker_services_on_reboot():
+def _recover_stopped_docker_services_on_reboot():
     """Recover restartable services found stopped when sandbox_mgr starts.
 
     After a host reboot, Docker may try to start Compose containers before its
@@ -632,20 +632,20 @@ def recover_stopped_docker_services_on_reboot():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()
-    recover_stopped_docker_services_on_reboot()
+    _init_db()
+    _recover_stopped_docker_services_on_reboot()
 
     # Guacamole starts closed; the user turns it on from the console.
     _restart_docker_service("guacamole", stop_only=True)
 
-    thread_activity = threading.Thread(target=monitor_disk_activity, daemon=True)
+    thread_activity = threading.Thread(target=_monitor_disk_activity, daemon=True)
     thread_activity.start()
 
-    thread_disk_usage = threading.Thread(target=monitor_disk_usage, daemon=True)
+    thread_disk_usage = threading.Thread(target=_monitor_disk_usage, daemon=True)
     thread_disk_usage.start()
 
 
-    thread_indexing = threading.Thread(target=monitor_indexing, daemon=True)
+    thread_indexing = threading.Thread(target=_monitor_indexing, daemon=True)
     thread_indexing.start()
 
     yield
@@ -1156,7 +1156,7 @@ def create_user_db(name: str):
 
     db_name = f"db_{name}"
     try:
-        with get_db_connection() as conn:
+        with _get_db_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute('SELECT 1 FROM "CustomDatabase" WHERE db_name = %s', (db_name,))
                 if cur.fetchone():
@@ -1181,7 +1181,7 @@ def create_user_db(name: str):
         _create_scoped_db(db_name, username, password)
 
         # Insert into credentials table
-        with get_db_connection(autocommit=True) as conn:
+        with _get_db_connection(autocommit=True) as conn:
             conn.execute(
                 'INSERT INTO "CustomDatabase" (username, db_name, password) VALUES (%s, %s, %s)',
                 (username, db_name, password)
@@ -1210,7 +1210,7 @@ def delete_user_db(name: str):
 
     db_name = f"db_{name}"
     try:
-        with get_db_connection() as conn:
+        with _get_db_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute('SELECT username FROM "CustomDatabase" WHERE db_name = %s', (db_name,))
                 row = cur.fetchone()
@@ -1219,12 +1219,12 @@ def delete_user_db(name: str):
                 username = row[0]
 
         # Drop DB and User (requires autocommit)
-        with get_db_connection(autocommit=True) as conn:
+        with _get_db_connection(autocommit=True) as conn:
             conn.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(db_name)))
             conn.execute(sql.SQL("DROP USER IF EXISTS {}").format(sql.Identifier(username)))
 
         # Delete from credentials table
-        with get_db_connection(autocommit=True) as conn:
+        with _get_db_connection(autocommit=True) as conn:
             conn.execute('DELETE FROM "CustomDatabase" WHERE db_name = %s', (db_name,))
 
         return {"status": "ok", "db_name": db_name}
@@ -1246,7 +1246,7 @@ def list_db_and_tables():
         raise HTTPException(status_code=500, detail="Database credentials not configured in manager")
 
     try:
-        with get_db_connection() as conn:
+        with _get_db_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute('SELECT COUNT(*) FROM "CustomDatabase"')
                 total = cur.fetchone()[0]
@@ -1635,7 +1635,7 @@ def _update_agents(agents: list[dict]):
             display_name = agent.get("display_name")
             if profile_id not in old_profiles:
                 staged_profiles.append(profile_id)
-                provision_profile(profile_id)
+                _provision_profile(profile_id)
             set_hermes_agent(profile_id, display_name, agent.get("model_rid"))
 
         for profile in old_profiles.keys() - new_profile_ids:
@@ -1655,7 +1655,7 @@ def _update_agents(agents: list[dict]):
         _restart_docker_service("sandbox_model_proxy", start_only=True)
 
         # Publish complete profiles only after their model credentials are loaded.
-        publish_staged_profiles(staged_profiles)
+        _publish_staged_profiles(staged_profiles)
     except Exception as e:
         print(f"Failed to update agents: {e}")
         raise HTTPException(status_code=500, detail=f"Agent update failed: {e}")
@@ -1717,10 +1717,53 @@ def restore_agents(path: str = Body(embed=True)):
         )
 
 
+@app.put("/api/v1/browser/backup")
+def backup_browser_profile(retention: int = Body(10, embed=True, ge=1)):
+    """Back up the browser profile (logins) to
+    /worktrees/browser-profile.bkup.<time>.zip, keeping the newest
+    `retention`. The browser is offline meanwhile.
+    Returns status:string, path:string.
+    """
+    with _agent_update_lock, _next_backup_path("browser-profile", retention) as backup:
+        # Stop the container, not just Chromium, so autoheal cannot restart it.
+        _restart_docker_service("web_browser", stop_only=True)
+        try:
+            shutil.make_archive(str(backup.with_suffix("")), "zip", BROWSER_PROFILE_DIR)
+            _chown_agent(backup)
+        finally:
+            _restart_docker_service("web_browser", start_only=True)
+    return {"status": "ok", "path": f"/worktrees/{backup.name}"}
+
+
+@app.put("/api/v1/browser/restore")
+def restore_browser_profile(path: str | None = Body(None, embed=True)):
+    """Replace the browser profile from a backup zip (default: the newest).
+    The browser is offline meanwhile.
+    Returns status:string. 400: not a .zip; 404: backup not found.
+    """
+    backup = _find_backup_path("browser-profile", path)
+    owner = BROWSER_PROFILE_DIR.stat()
+    with _agent_update_lock:
+        _restart_docker_service("web_browser", stop_only=True)
+        try:
+            # The profile folder is a volume mount, so empty it instead of removing it.
+            subprocess.run(
+                ["find", BROWSER_PROFILE_DIR, "-mindepth", "1", "-delete"], check=True,
+            )
+            shutil.unpack_archive(backup, BROWSER_PROFILE_DIR, "zip")
+            subprocess.run(
+                ["chown", "-R", f"{owner.st_uid}:{owner.st_gid}", BROWSER_PROFILE_DIR],
+                check=True,
+            )
+        finally:
+            _restart_docker_service("web_browser", start_only=True)
+    return {"status": "ok"}
+
+
 ##############################################
 # Below are initialization process functions
 ##############################################
-def slow_ready_test():
+def _slow_ready_test():
     gateway_url = "http://gateway/mgr/api/v1/ready"
     for _ in range(30):
         try:
@@ -1733,7 +1776,7 @@ def slow_ready_test():
     return False
 
 
-def track_provision_job(api_prefix, job_id, jwt_cookie_name, jwt, timeout_seconds=30):
+def _track_provision_job(api_prefix, job_id, jwt_cookie_name, jwt, timeout_seconds=30):
     job_url = f"{api_prefix.rstrip('/')}/api/v1/job/{job_id}"
     deadline = time.time() + timeout_seconds
 
@@ -1766,7 +1809,7 @@ def track_provision_job(api_prefix, job_id, jwt_cookie_name, jwt, timeout_second
     return False
 
 
-def ready_loopback(agents):
+def _ready_loopback(agents):
     global provision_callback_error
 
     def set_loopback_error(msg):
@@ -1774,7 +1817,7 @@ def ready_loopback(agents):
         print(f"Initial agent loopback failed: {msg}")
         provision_callback_error = msg
 
-    if not slow_ready_test():
+    if not _slow_ready_test():
         set_loopback_error("local API did not become ready for too long")
         return
 
@@ -1809,7 +1852,7 @@ def ready_loopback(agents):
 
                 # The agent callback returns the reload job for initial agents.
                 reload_job_id = callback_payload["reload_job_id"]
-                if not track_provision_job(api_prefix, reload_job_id, jwt_cookie_name, jwt):
+                if not _track_provision_job(api_prefix, reload_job_id, jwt_cookie_name, jwt):
                     set_loopback_error(f"reload job failed or timed out: {reload_job_id}")
                     return
                 provision_callback_completed(True)
@@ -1827,7 +1870,7 @@ def ready_loopback(agents):
     set_loopback_error("provision callback failed after too many retries")
 
 
-def get_initial_agents() -> list:
+def _get_initial_agents() -> list:
     agents_raw = os.environ.get("SANDBOX_INIT_AGENTS")
     print(f"SANDBOX_INIT_AGENTS before parsing: {agents_raw!r}")
     try:
@@ -1838,7 +1881,7 @@ def get_initial_agents() -> list:
     return agents if isinstance(agents, list) else []
 
 
-def init_disks():
+def _init_disks():
     os.makedirs(DISKS_DIR, exist_ok=True)
     os.makedirs(BIRTH_DIR, exist_ok=True)
     _chown_agent(DISKS_DIR)
@@ -1847,7 +1890,7 @@ def init_disks():
         create_disk(INIT_DISK_NAME)
 
 
-def init_tutorial_disk(locale):
+def _init_tutorial_disk(locale):
     if not locale:
         return
 
@@ -1888,10 +1931,10 @@ def init_tutorial_disk(locale):
 
 if __name__ == "__main__":
     assert _check_jfs_mounted()
-    init_disks()
+    _init_disks()
 
     init_locale = os.environ.get("SANDBOX_INIT_LOCALE")
-    init_tutorial_disk(init_locale)
+    _init_tutorial_disk(init_locale)
 
     init_tz = os.environ.get("SANDBOX_INIT_TIME_ZONE")
     if init_tz:
@@ -1911,12 +1954,12 @@ if __name__ == "__main__":
         print(f"Startup indexing trigger failed: {e}")
 
     if not provision_callback_completed():
-        # Do not run this synchronously: ready_loopback() waits for Uvicorn's
+        # Do not run this synchronously: _ready_loopback() waits for Uvicorn's
         # /ready endpoint before notifying the control plane, whose reload job
         # calls back into this manager's /api/v1/reload/agents endpoint.
         threading.Thread(
-            target=ready_loopback,
-            args=(get_initial_agents(),),
+            target=_ready_loopback,
+            args=(_get_initial_agents(),),
             daemon=True
         ).start()
 
