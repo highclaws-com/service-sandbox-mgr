@@ -8,6 +8,7 @@ import threading
 import time
 import json
 import shutil
+import glob
 import urllib.request
 import urllib.error
 from concurrent.futures import ThreadPoolExecutor
@@ -147,6 +148,7 @@ BROWSER_PORT = os.environ.get("BROWSER_PORT", "9223")
 BROWSER_CDP_URL = f"http://{BROWSER_HOST}:{BROWSER_PORT}"
 MAX_FAVICONS = int(os.environ.get("MAX_FAVICONS", "6"))
 BROWSER_EGRESS_WG_IP = os.environ.get("BROWSER_EGRESS_WG_IP", "")
+BROWSER_PROFILE_DIR = os.environ["BROWSER_PROFILE_DIR"]
 
 # Event service
 EVENT_API_BASE_URL = os.environ.get("EVENT_API_BASE_URL").rstrip("/")
@@ -210,6 +212,24 @@ def _chown_agent(path, recursive=False):
 
     if recursive:
         subprocess.run(["chown", "-R", f"{AGENT_UID}:{AGENT_GID}", path])
+
+
+def _new_backup_path(root: str, kind: str) -> str:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    return os.path.join(root, f"{kind}.bkup.{stamp}.zip")
+
+
+def _prune_backups(kind: str, retention: int):
+    pattern = os.path.join(DISKS_DIR, f"{kind}.bkup.*.zip")
+    for path in sorted(glob.glob(pattern))[:-retention]:
+        os.remove(path)
+
+
+def _existing_backup_file(name: str) -> str | None:
+    path = os.path.join(DISKS_DIR, name)
+    if "/" not in name and name.endswith(".zip") and os.path.isfile(path):
+        return path
+    return None
 
 
 def _get_disk_usage(disk):
@@ -1681,31 +1701,49 @@ def _update_agents(agents: list[dict]):
     return {"status": "ok"}
 
 
-@app.put("/api/v1/agents/restore")
-def restore_agents(path: str = Body(embed=True)):
-    """Restore a `hermes backup` zip on a fresh sandbox, dropping models and
-    connectors so the user sets them again in the UI. Returns status:string.
+@app.put("/api/v1/agents/backup")
+def backup_agent_profiles(retention: int = Body(10, embed=True, ge=1)):
+    """Back up all agent profiles to a zip in the worktrees root, and delete
+    older agent backups so that only the newest `retention` remain.
 
-    Stops the agents during the restore; the calling agent's turn ends, so
-    tell the user before calling.
-    400: not a .zip file. 404: backup file not found.
+    Returns status:string.
     """
-    if not path.lower().endswith(".zip"):
-        raise HTTPException(status_code=400, detail="Backup must be a .zip file")
-    try:
-        _docker_service_exec("sandbox_env", "test", "-f", path, user="agent")
-    except subprocess.CalledProcessError as e:
-        if e.returncode == 1:
-            raise HTTPException(status_code=404, detail="Backup file not found") from e
-        raise
-    supervisorctl = ["supervisorctl", "-c", SANDBOX_CORE_SUPERVISOR_CONF]
     with _agent_update_lock:
-        # Stop the gateway to prevent concurrent writes while restoring state.db.
+        # No need to stop the gateway: `hermes backup` only reads the agents'
+        # data, and it reads each SQLite db with sqlite3.backup(), which gives
+        # a clean copy even while the agents write to it.
         _docker_service_exec(
-            "sandbox_env", *supervisorctl, "stop", HERMES_GATEWAY_PROGRAM,
+            "sandbox_env", "hermes", "backup", "-o",
+            _new_backup_path("/worktrees", "agents-profile"), user="agent",
+        )
+        _prune_backups("agents-profile", retention)
+    return {"status": "ok"}
+
+
+@app.put("/api/v1/agents/restore")
+def restore_agent_profiles(name: str = Body(embed=True)):
+    """Restore all agent profiles from the backup zip `name` in the worktrees
+    root.
+
+    The restore removes every agent's model and messaging apps, and the user
+    sets them again in the UI. The agents are stopped while the restore runs,
+    so the calling agent's turn ends. The agent should therefore tell the
+    user before calling.
+    Returns status:string. 404: the backup zip does not exist.
+    """
+    with _agent_update_lock:
+        if not _existing_backup_file(name):
+            raise HTTPException(status_code=404, detail="Backup not found")
+        # Stop the gateway to prevent concurrent writes while restoring state.db.
+        # `hermes import` neither stops it nor, inside a container, restarts it;
+        # _reload_connectors below restarts it.
+        _docker_service_exec(
+            "sandbox_env", "supervisorctl", "-c", SANDBOX_CORE_SUPERVISOR_CONF,
+            "stop", HERMES_GATEWAY_PROGRAM,
         )
         _docker_service_exec(
-            "sandbox_env", "hermes", "import", "--force", path, user="agent",
+            "sandbox_env", "hermes", "import", "--force",
+            os.path.join("/worktrees", name), user="agent",
         )
         agents = [
             {**agent, "model_rid": None, "model": None}
@@ -1719,44 +1757,58 @@ def restore_agents(path: str = Body(embed=True)):
 
 @app.put("/api/v1/browser/backup")
 def backup_browser_profile(retention: int = Body(10, embed=True, ge=1)):
-    """Back up the browser profile (logins) to
-    /worktrees/browser-profile.bkup.<time>.zip, keeping the newest
-    `retention`. The browser is offline meanwhile.
-    Returns status:string, path:string.
+    """Back up the browser profile to a zip in the worktrees root, and delete
+    older browser backups so that only the newest `retention` remain.
+
+    A running browser is stopped while the backup runs and started again
+    afterwards; a stopped browser stays stopped.
+    Returns status:string.
     """
-    with _agent_update_lock, _next_backup_path("browser-profile", retention) as backup:
-        # Stop the container, not just Chromium, so autoheal cannot restart it.
-        _restart_docker_service("web_browser", stop_only=True)
+    backup = _new_backup_path(DISKS_DIR, "browser-profile")
+    with _agent_update_lock:
+        running = bool(_docker_containers("web_browser"))
+        if running:
+            # Stop the container, not just Chromium, so autoheal cannot restart it.
+            stop_browser()
         try:
-            shutil.make_archive(str(backup.with_suffix("")), "zip", BROWSER_PROFILE_DIR)
+            shutil.make_archive(backup.removesuffix(".zip"), "zip", BROWSER_PROFILE_DIR)
             _chown_agent(backup)
         finally:
-            _restart_docker_service("web_browser", start_only=True)
-    return {"status": "ok", "path": f"/worktrees/{backup.name}"}
+            if running:
+                start_browser()
+        _prune_backups("browser-profile", retention)
+    return {"status": "ok"}
 
 
 @app.put("/api/v1/browser/restore")
-def restore_browser_profile(path: str | None = Body(None, embed=True)):
-    """Replace the browser profile from a backup zip (default: the newest).
-    The browser is offline meanwhile.
-    Returns status:string. 400: not a .zip; 404: backup not found.
+def restore_browser_profile(name: str = Body(embed=True)):
+    """Replace the browser profile with the backup zip `name` in the worktrees
+    root.
+
+    A running browser is stopped while the restore runs and started again
+    afterwards; a stopped browser stays stopped.
+    Returns status:string. 404: the backup zip does not exist.
     """
-    backup = _find_backup_path("browser-profile", path)
-    owner = BROWSER_PROFILE_DIR.stat()
     with _agent_update_lock:
-        _restart_docker_service("web_browser", stop_only=True)
+        if not (backup := _existing_backup_file(name)):
+            raise HTTPException(status_code=404, detail="Backup not found")
+        running = bool(_docker_containers("web_browser"))
+        if running:
+            stop_browser()
         try:
             # The profile folder is a volume mount, so empty it instead of removing it.
             subprocess.run(
                 ["find", BROWSER_PROFILE_DIR, "-mindepth", "1", "-delete"], check=True,
             )
             shutil.unpack_archive(backup, BROWSER_PROFILE_DIR, "zip")
+            owner = os.stat(BROWSER_PROFILE_DIR)
             subprocess.run(
                 ["chown", "-R", f"{owner.st_uid}:{owner.st_gid}", BROWSER_PROFILE_DIR],
                 check=True,
             )
         finally:
-            _restart_docker_service("web_browser", start_only=True)
+            if running:
+                start_browser()
     return {"status": "ok"}
 
 
