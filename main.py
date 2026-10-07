@@ -368,7 +368,7 @@ def _publish_staged_profiles(profile_ids: list[str]):
     )
 
 
-def _get_exited_docker_services() -> set[str]:
+def _get_docker_project():
     manager = json.loads(subprocess.run(
         [
             "docker", "container", "inspect", os.environ["HOSTNAME"],
@@ -380,6 +380,26 @@ def _get_exited_docker_services() -> set[str]:
     project = manager["Config"]["Labels"].get("com.docker.compose.project")
     if not project:
         raise RuntimeError("Could not determine the Docker Compose project")
+    return project
+
+
+def _get_env_image():
+    container_ids = _docker_containers(
+        "sandbox_env", include_stopped=True, project=_get_docker_project(),
+    )
+    if not container_ids:
+        raise RuntimeError("No containers found for service sandbox_env")
+    return subprocess.run(
+        [
+            "docker", "container", "inspect", container_ids[0],
+            "--format", "{{.Image}}",
+        ],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+
+
+def _get_exited_docker_services() -> set[str]:
+    project = _get_docker_project()
 
     container_ids = _docker_containers(include_stopped=True, project=project)
     if not container_ids:
@@ -721,6 +741,11 @@ def get_overview():
     A section that fails becomes {status: "error", detail: string}.
     """
     overview = {}
+
+    try:
+        overview["env_image"] = _get_env_image()
+    except Exception as e:
+        overview["env_image"] = {"status": "error", "detail": str(e)}
 
     try:
         with urllib.request.urlopen("http://sandbox_env:8089/", timeout=1) as response:
