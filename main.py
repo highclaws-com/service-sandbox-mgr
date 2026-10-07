@@ -1700,22 +1700,31 @@ def _update_agents(agents: list[dict]):
 def recent_backups(
     kind: Literal["agents", "browser"],
     recent_k: int | None = Query(10, ge=0, le=10),
-) -> list[str]:
-    """List backup filenames of `kind` in the worktrees root, newest first.
+) -> list[dict]:
+    """List backups of `kind` in the worktrees root, newest first.
 
-    Returns array[string], with at most 10 filenames for HTTP requests.
+    Returns array[{name:string, timestamp:string}], with at most 10 backups
+    for HTTP requests. Timestamp is the file's modification time in UTC.
     Internal calls pass `recent_k=None` to include all backups for pruning.
     """
     with _agent_update_lock:
         pattern = os.path.join(DISKS_DIR, f"{kind}-profile.bkup.*.zip")
         backups = sorted(
             (
-                os.path.basename(path)
+                path
                 for path in glob.glob(pattern) if os.path.isfile(path)
             ),
             reverse=True,
         )
-        return backups[:recent_k]
+        return [
+            {
+                "name": os.path.basename(path),
+                "timestamp": datetime.fromtimestamp(
+                    os.path.getmtime(path), tz=timezone.utc,
+                ).isoformat(),
+            }
+            for path in backups[:recent_k]
+        ]
 
 
 @app.put("/api/v1/agents/backup")
@@ -1733,8 +1742,8 @@ def backup_agent_profiles(retention: int = Body(10, embed=True, ge=1)):
             "sandbox_env", "hermes", "backup", "-o",
             _new_backup_path("/worktrees", "agents-profile"), user="agent",
         )
-        for name in recent_backups("agents", recent_k=None)[retention:]:
-            os.remove(os.path.join(DISKS_DIR, name))
+        for backup in recent_backups("agents", recent_k=None)[retention:]:
+            os.remove(os.path.join(DISKS_DIR, backup["name"]))
     return {"status": "ok"}
 
 
@@ -1794,8 +1803,8 @@ def backup_browser_profile(retention: int = Body(10, embed=True, ge=1)):
         finally:
             if running:
                 start_browser()
-        for name in recent_backups("browser", recent_k=None)[retention:]:
-            os.remove(os.path.join(DISKS_DIR, name))
+        for backup in recent_backups("browser", recent_k=None)[retention:]:
+            os.remove(os.path.join(DISKS_DIR, backup["name"]))
     return {"status": "ok"}
 
 
