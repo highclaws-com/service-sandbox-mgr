@@ -14,6 +14,7 @@ import urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
+from typing import Literal
 from fastapi import Body, FastAPI, HTTPException, Query
 
 import psycopg
@@ -217,12 +218,6 @@ def _chown_agent(path, recursive=False):
 def _new_backup_path(root: str, kind: str) -> str:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     return os.path.join(root, f"{kind}.bkup.{stamp}.zip")
-
-
-def _prune_backups(kind: str, retention: int):
-    pattern = os.path.join(DISKS_DIR, f"{kind}.bkup.*.zip")
-    for path in sorted(glob.glob(pattern))[:-retention]:
-        os.remove(path)
 
 
 def _existing_backup_file(name: str) -> str | None:
@@ -1596,7 +1591,7 @@ def list_agents():
 
 
 # Serializes agent updates so fixed staging directories have one writer.
-_agent_update_lock = threading.Lock()
+_agent_update_lock = threading.RLock()
 
 
 @app.put("/api/v1/reload/agents")
@@ -1701,6 +1696,28 @@ def _update_agents(agents: list[dict]):
     return {"status": "ok"}
 
 
+@app.get("/api/v1/backups")
+def recent_backups(
+    kind: Literal["agents", "browser"],
+    recent_k: int | None = Query(10, ge=0, le=10),
+) -> list[str]:
+    """List backup filenames of `kind` in the worktrees root, newest first.
+
+    Returns array[string], with at most 10 filenames for HTTP requests.
+    Internal calls pass `recent_k=None` to include all backups for pruning.
+    """
+    with _agent_update_lock:
+        pattern = os.path.join(DISKS_DIR, f"{kind}-profile.bkup.*.zip")
+        backups = sorted(
+            (
+                os.path.basename(path)
+                for path in glob.glob(pattern) if os.path.isfile(path)
+            ),
+            reverse=True,
+        )
+        return backups[:recent_k]
+
+
 @app.put("/api/v1/agents/backup")
 def backup_agent_profiles(retention: int = Body(10, embed=True, ge=1)):
     """Back up all agent profiles to a zip in the worktrees root, and delete
@@ -1716,7 +1733,8 @@ def backup_agent_profiles(retention: int = Body(10, embed=True, ge=1)):
             "sandbox_env", "hermes", "backup", "-o",
             _new_backup_path("/worktrees", "agents-profile"), user="agent",
         )
-        _prune_backups("agents-profile", retention)
+        for name in recent_backups("agents", recent_k=None)[retention:]:
+            os.remove(os.path.join(DISKS_DIR, name))
     return {"status": "ok"}
 
 
@@ -1776,7 +1794,8 @@ def backup_browser_profile(retention: int = Body(10, embed=True, ge=1)):
         finally:
             if running:
                 start_browser()
-        _prune_backups("browser-profile", retention)
+        for name in recent_backups("browser", recent_k=None)[retention:]:
+            os.remove(os.path.join(DISKS_DIR, name))
     return {"status": "ok"}
 
 
