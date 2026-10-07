@@ -20,6 +20,15 @@ from fastapi import Body, FastAPI, HTTPException, Query
 import psycopg
 from psycopg import sql
 
+from docker_utils import (
+    docker_containers,
+    docker_service_exec,
+    get_env_image,
+    is_docker_service_stopped,
+    recover_stopped_docker_services_on_reboot,
+    restart_docker_service,
+    restart_supervisor_program,
+)
 from file_config import (
     PROFILE_NAME_REGEX,
     HERMES_PROFILES_DIR,
@@ -174,8 +183,6 @@ search_status = None
 JFS_INFO_TIMEOUT_SECONDS = 10
 USAGE_REFRESH_POLL_SECONDS = 2
 USAGE_REFRESH_TIMESTAMP_EPSILON = 2
-DOCKER_SERVICE_HEAL_MAX_RETRIES = 3
-DOCKER_SERVICE_HEAL_RETRY_SECONDS = 5
 
 # The core supervisor owns hermes-gateway. Its config is outside supervisorctl's
 # default search paths and its socket is root-only, so restarts must pass -c and
@@ -295,42 +302,19 @@ def _get_crons_unread_total():
     return {"status": "ok", "total_unread": int(data.get("total_unread", 0) or 0)}
 
 
-def _docker_containers(service=None, *, include_stopped=False, project=None):
-    command = ["docker", "ps", "-aq" if include_stopped else "-q"]
-    for label, value in (("service", service), ("project", project)):
-        if value is not None:
-            command += ["--filter", f"label=com.docker.compose.{label}={value}"]
-    return subprocess.run(
-        command, capture_output=True, text=True, check=True,
-    ).stdout.split()
-
-
-def _docker_service_exec(service, *args, user=None):
-    containers = _docker_containers(service)
-    if not containers:
-        raise RuntimeError(f"No running containers found for service {service}")
-    command = ["docker", "exec"]
-    if user is not None:
-        command += ["-u", user]
-    return subprocess.run(
-        [*command, containers[0], *args],
-        capture_output=True, text=True, check=True,
-    )
-
-
 def _provision_profile(profile_id: str):
     """Prepare a profile outside profiles/ until all of its files are ready."""
     staging_home = f"/home/agent/profile-staging/{profile_id}"
     staging_path = f"{staging_home}/profiles/{profile_id}"
 
-    _docker_service_exec(
+    docker_service_exec(
         "sandbox_env", "env", f"HERMES_HOME={staging_home}",
         "hermes", "profile", "create", profile_id, "--no-alias", "--no-skills",
         user="agent",
     )
 
     # Copy default config, hooks, and plugins into the staged profile.
-    _docker_service_exec(
+    docker_service_exec(
         "sandbox_env", "cp", "-R",
         "/home/agent/.hermes/config.yaml",
         "/home/agent/.hermes/hooks",
@@ -338,11 +322,11 @@ def _provision_profile(profile_id: str):
         staging_path, user="agent",
     )
     write_profile_api_key(profile_id)
-    _docker_service_exec(
+    docker_service_exec(
         "sandbox_env", "cp", "/home/agent/SOUL.init.md", f"{staging_path}/SOUL.md",
         user="agent",
     )
-    _docker_service_exec(
+    docker_service_exec(
         "sandbox_env", "touch", f"{staging_path}/profile.yaml",
         user="agent",
     )
@@ -359,124 +343,13 @@ def _publish_staged_profiles(profile_ids: list[str]):
             ),
             os.path.join(HERMES_PROFILES_DIR, profile_id),
         )
-    _docker_service_exec(
+    docker_service_exec(
         "sandbox_env", "python3", "-c",
         "from hermes_cli.gateway_multiplex_served import "
         "notify_multiplexer_profiles_changed; "
         "notify_multiplexer_profiles_changed('default')",
         user="agent",
     )
-
-
-def _get_docker_project():
-    manager = json.loads(subprocess.run(
-        [
-            "docker", "container", "inspect", os.environ["HOSTNAME"],
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout)[0]
-    project = manager["Config"]["Labels"].get("com.docker.compose.project")
-    if not project:
-        raise RuntimeError("Could not determine the Docker Compose project")
-    return project
-
-
-def _get_env_image():
-    container_ids = _docker_containers(
-        "sandbox_env", include_stopped=True, project=_get_docker_project(),
-    )
-    if not container_ids:
-        raise RuntimeError("No containers found for service sandbox_env")
-    return subprocess.run(
-        [
-            "docker", "container", "inspect", container_ids[0],
-            "--format", "{{.Image}}",
-        ],
-        capture_output=True, text=True, check=True,
-    ).stdout.strip()
-
-
-def _get_exited_docker_services() -> set[str]:
-    project = _get_docker_project()
-
-    container_ids = _docker_containers(include_stopped=True, project=project)
-    if not container_ids:
-        return set()
-
-    containers = json.loads(subprocess.run(
-        ["docker", "container", "inspect", *container_ids],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout)
-
-    exited_services = set()
-    for container in containers:
-        service_name = container["Config"]["Labels"].get("com.docker.compose.service")
-        status = container["State"]["Status"]
-        restart_policy = container["HostConfig"]["RestartPolicy"]["Name"]
-        if service_name and restart_policy == "always" and status == "exited":
-            exited_services.add(service_name)
-    return exited_services
-
-
-def _is_docker_service_stopped(service_name: str) -> bool:
-    """Whether the Compose service currently has no running containers."""
-    try:
-        return not _docker_containers(service_name)
-    except subprocess.CalledProcessError:
-        # On doubt, let the caller probe the service directly.
-        return False
-
-
-def _restart_docker_service(service_name: str, stop_only: bool = False, start_only: bool = False):
-    action = "stop" if stop_only else ("start" if start_only else "restart")
-    print(f"{action.capitalize()}ing docker service: {service_name}")
-    try:
-        container_ids = _docker_containers(service_name, include_stopped=True)
-
-        if not container_ids:
-            err_msg = f"No containers found for service {service_name}!"
-            print(err_msg)
-            raise HTTPException(status_code=500, detail=err_msg)
-
-        for cid in container_ids:
-            cmd = ["docker", action, cid]
-            subprocess.run(cmd, check=True)
-            print(f"Successfully {action}ed container {cid} ({service_name}).")
-
-    except subprocess.CalledProcessError as e:
-        err_msg = f"Failed to {action} {service_name}: {e}"
-        print(err_msg)
-        raise HTTPException(status_code=500, detail=err_msg)
-
-
-def _restart_supervisor_program(service_name: str, program_name: str, config: str = None):
-    print(f"Restarting supervisor program: {service_name}/{program_name}")
-    try:
-        container_ids = _docker_containers(service_name)
-
-        if not container_ids:
-            err_msg = f"No running containers found for service {service_name}!"
-            print(err_msg)
-            raise HTTPException(status_code=500, detail=err_msg)
-
-        for cid in container_ids:
-            cmd = ["docker", "exec", cid, "supervisorctl"]
-            if config:
-                cmd += ["-c", config]
-            subprocess.run([*cmd, "restart", program_name], check=True)
-            print(
-                f"Successfully restarted supervisor program {program_name} "
-                f"in container {cid} ({service_name})."
-            )
-
-    except subprocess.CalledProcessError as e:
-        err_msg = f"Failed to restart {service_name}/{program_name}: {e}"
-        print(err_msg)
-        raise HTTPException(status_code=500, detail=err_msg)
 
 
 def _run_concurrently(tasks):
@@ -493,7 +366,7 @@ def _run_concurrently(tasks):
 
 
 def _get_browser_egress_connect():
-    container_id = _docker_containers("wireguard-server")[0]
+    container_id = docker_containers("wireguard-server")[0]
     dump = subprocess.run(
         ["docker", "exec", container_id, "wg", "show", "wg0", "dump"],
         capture_output=True,
@@ -631,47 +504,13 @@ def _monitor_disk_activity():
         time.sleep(2)
 
 
-def _recover_stopped_docker_services_on_reboot():
-    """Recover restartable services found stopped when sandbox_mgr starts.
-
-    After a host reboot, Docker may try to start Compose containers before its
-    Swarm overlay networks have been restored. ``restart: always`` does not
-    retry this container-start failure, so retry starting those stopped
-    services after the manager is running and the overlay networks are available.
-    """
-    try:
-        pending_services = _get_exited_docker_services()
-    except Exception as e:
-        print(f"Failed to discover stopped docker services: {e}")
-        return
-
-    # Docker starts here do not follow Compose dependency order. For example,
-    # proxy or devtool_proxy may fail until the container whose network
-    # namespace it shares has started, then succeed on the next retry round.
-    for attempt in range(1, DOCKER_SERVICE_HEAL_MAX_RETRIES + 1):
-        for docker_service in sorted(pending_services):
-            try:
-                _restart_docker_service(docker_service, start_only=True)
-                pending_services.remove(docker_service)
-            except Exception as e:
-                print(
-                    f"Failed to recover docker service {docker_service} "
-                    f"(attempt {attempt}/{DOCKER_SERVICE_HEAL_MAX_RETRIES}): {e}"
-                )
-
-        if not pending_services:
-            break
-        if shutdown_event.wait(DOCKER_SERVICE_HEAL_RETRY_SECONDS):
-            break
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _init_db()
-    _recover_stopped_docker_services_on_reboot()
+    recover_stopped_docker_services_on_reboot(shutdown_event)
 
     # Guacamole starts closed; the user turns it on from the console.
-    _restart_docker_service("guacamole", stop_only=True)
+    restart_docker_service("guacamole", stop_only=True)
 
     thread_activity = threading.Thread(target=_monitor_disk_activity, daemon=True)
     thread_activity.start()
@@ -730,7 +569,7 @@ def restart_sandbox():
     # a user-triggered restart is only safe once provisioning completed.
     if not provision_callback_completed():
         raise HTTPException(status_code=409, detail="Provisioning is still in progress")
-    _restart_docker_service("sandbox_env")
+    restart_docker_service("sandbox_env")
     return {"status": "ok"}
 
 
@@ -743,7 +582,7 @@ def get_overview():
     overview = {}
 
     try:
-        overview["env_image"] = _get_env_image()
+        overview["env_image"] = get_env_image()
     except Exception as e:
         overview["env_image"] = {"status": "error", "detail": str(e)}
 
@@ -760,7 +599,7 @@ def get_overview():
     except Exception as e:
         overview["disks"] = {"status": "error", "detail": str(e)}
 
-    if _is_docker_service_stopped("web_browser"):
+    if is_docker_service_stopped("web_browser"):
         # The browser is intentionally stopped. Skip the CDP probe: with the
         # container down, the HTTP call hangs until its 3s timeout, which alone
         # pushes /overview past the console's 5s poll deadline.
@@ -773,7 +612,7 @@ def get_overview():
         except Exception as e:
             overview["browser"] = {"status": "error", "detail": str(e)}
 
-    if _is_docker_service_stopped("guacamole"):
+    if is_docker_service_stopped("guacamole"):
         overview["guacamole"] = {"status": "stopped"}
     else:
         overview["guacamole"] = {"status": "ok"}
@@ -1054,8 +893,8 @@ def rotate_rsync_token():
 
         # Rsync does not restart Hermes runtime, so we allow console UI
         # to call this API directly without relaying via rq workers.
-        _restart_docker_service("webdav")
-        _restart_docker_service("file_api")
+        restart_docker_service("webdav")
+        restart_docker_service("file_api")
 
         return {"status": "ok", "token": new_token}
     except Exception as e:
@@ -1145,8 +984,8 @@ def start_browser():
 
     500: restart failed.
     """
-    _restart_docker_service("web_browser")
-    _restart_docker_service("devtool_proxy")
+    restart_docker_service("web_browser")
+    restart_docker_service("devtool_proxy")
     return {"done": True}
 
 
@@ -1156,8 +995,8 @@ def stop_browser():
 
     500: stop failed.
     """
-    _restart_docker_service("devtool_proxy", stop_only=True)
-    _restart_docker_service("web_browser", stop_only=True)
+    restart_docker_service("devtool_proxy", stop_only=True)
+    restart_docker_service("web_browser", stop_only=True)
     return {"done": True}
 
 
@@ -1167,7 +1006,7 @@ def start_guacamole():
 
     500: restart failed.
     """
-    _restart_docker_service("guacamole")
+    restart_docker_service("guacamole")
     return {"done": True}
 
 
@@ -1177,7 +1016,7 @@ def stop_guacamole():
 
     500: stop failed.
     """
-    _restart_docker_service("guacamole", stop_only=True)
+    restart_docker_service("guacamole", stop_only=True)
     return {"done": True}
 
 
@@ -1407,8 +1246,8 @@ def update_browser_egress_switch():
     """
     state = set_browser_egress(BROWSER_EGRESS_WG_IP)
     _run_concurrently([
-        (_restart_docker_service, "proxy"),
-        (_restart_supervisor_program, "web_browser", "chromium"),
+        (restart_docker_service, "proxy"),
+        (restart_supervisor_program, "web_browser", "chromium"),
     ])
     return {"status": "ok", **state}
 
@@ -1422,8 +1261,8 @@ def delete_browser_egress_switch():
     """
     state = set_browser_egress(None)
     _run_concurrently([
-        (_restart_docker_service, "proxy"),
-        (_restart_supervisor_program, "web_browser", "chromium"),
+        (restart_docker_service, "proxy"),
+        (restart_supervisor_program, "web_browser", "chromium"),
     ])
     return {"status": "ok", **state}
 
@@ -1498,7 +1337,7 @@ def _reload_connectors(profiles: list[dict]):
     # Adapters live in the gateway process and read tokens only when (re)built.
     # Restart the program, not the container: the entrypoint deletes profiles/*
     # when the provision marker is absent.
-    _restart_supervisor_program(
+    restart_supervisor_program(
         "sandbox_env", HERMES_GATEWAY_PROGRAM,
         config=SANDBOX_CORE_SUPERVISOR_CONF,
     )
@@ -1546,10 +1385,10 @@ def _reload_timezone(payload: dict):
     # container restart would drop the network namespace devtool_proxy uses.
     _run_concurrently([
         (
-            _restart_supervisor_program,
+            restart_supervisor_program,
             "sandbox_env", HERMES_GATEWAY_PROGRAM, SANDBOX_CORE_SUPERVISOR_CONF,
         ),
-        (_restart_supervisor_program, "web_browser", "chromium"),
+        (restart_supervisor_program, "web_browser", "chromium"),
     ])
     return {"status": "ok"}
 
@@ -1679,7 +1518,7 @@ def _update_agents(agents: list[dict]):
             set_hermes_agent(profile_id, display_name, agent.get("model_rid"))
 
         for profile in old_profiles.keys() - new_profile_ids:
-            _docker_service_exec(
+            docker_service_exec(
                 "sandbox_env", "hermes", "profile", "delete", profile, "--yes",
                 user="agent",
             )
@@ -1690,9 +1529,9 @@ def _update_agents(agents: list[dict]):
         ])
 
         # flush model proxy token stats and restart it to reload new credentials
-        _restart_docker_service("sandbox_model_proxy", stop_only=True)
+        restart_docker_service("sandbox_model_proxy", stop_only=True)
         flush_model_proxy_history()
-        _restart_docker_service("sandbox_model_proxy", start_only=True)
+        restart_docker_service("sandbox_model_proxy", start_only=True)
 
         # Publish complete profiles only after their model credentials are loaded.
         _publish_staged_profiles(staged_profiles)
@@ -1763,7 +1602,7 @@ def backup_agent_profiles(retention: int = Body(10, embed=True, ge=1)):
         # No need to stop the gateway: `hermes backup` only reads the agents'
         # data, and it reads each SQLite db with sqlite3.backup(), which gives
         # a clean copy even while the agents write to it.
-        _docker_service_exec(
+        docker_service_exec(
             "sandbox_env", "hermes", "backup", "-o",
             _new_backup_path("/worktrees", "agents-profile"), user="agent",
         )
@@ -1789,11 +1628,11 @@ def restore_agent_profiles(name: str = Body(embed=True)):
         # Stop the gateway to prevent concurrent writes while restoring state.db.
         # `hermes import` neither stops it nor, inside a container, restarts it;
         # _reload_connectors below restarts it.
-        _docker_service_exec(
+        docker_service_exec(
             "sandbox_env", "supervisorctl", "-c", SANDBOX_CORE_SUPERVISOR_CONF,
             "stop", HERMES_GATEWAY_PROGRAM,
         )
-        _docker_service_exec(
+        docker_service_exec(
             "sandbox_env", "hermes", "import", "--force",
             os.path.join("/worktrees", name), user="agent",
         )
@@ -1818,7 +1657,7 @@ def backup_browser_profile(retention: int = Body(10, embed=True, ge=1)):
     """
     backup = _new_backup_path(DISKS_DIR, "browser-profile")
     with _agent_update_lock:
-        running = bool(_docker_containers("web_browser"))
+        running = bool(docker_containers("web_browser"))
         if running:
             # Stop the container, not just Chromium, so autoheal cannot restart it.
             stop_browser()
@@ -1845,7 +1684,7 @@ def restore_browser_profile(name: str = Body(embed=True)):
     with _agent_update_lock:
         if not (backup := _existing_backup_file(name)):
             raise HTTPException(status_code=404, detail="Backup not found")
-        running = bool(_docker_containers("web_browser"))
+        running = bool(docker_containers("web_browser"))
         if running:
             stop_browser()
         try:
