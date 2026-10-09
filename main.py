@@ -1483,7 +1483,13 @@ def update_agents(agents: list[dict] = Body(embed=True, json_schema_extra={
     500: update failed.
     """
     with _agent_update_lock:
-        return _update_agents(agents)
+        result = _update_agents(agents)
+        # The sandbox_env entrypoint deletes profiles/* on startup when this marker
+        # is absent (a failed initial callback leaves it absent). Record that the
+        # requested profiles are provisioned so a later sandbox_env restart keeps
+        # them.
+        provision_callback_completed(True)
+        return result
 
 
 def _update_agents(agents: list[dict]):
@@ -1540,12 +1546,6 @@ def _update_agents(agents: list[dict]):
         raise HTTPException(status_code=500, detail=f"Agent update failed: {e}")
     finally:
         cleanup_staged_profiles(staged_profiles)
-
-    # The sandbox_env entrypoint deletes profiles/* on startup when this marker
-    # is absent (a failed initial callback leaves it absent). Record that the
-    # requested profiles are provisioned so a later sandbox_env restart keeps
-    # them.
-    provision_callback_completed(True)
 
     # Drop event rows of profiles that no longer exist. The full list is sent
     # every time, so a failed request is corrected by the next agent update.
@@ -1641,9 +1641,12 @@ def restore_agent_profiles(name: str = Body(embed=True)):
             for agent in get_hermes_agents()
         ]
         _update_agents(agents)
-        return _reload_connectors(
+        result = _reload_connectors(
             [{"profile_id": agent["id"], "rows": []} for agent in agents]
         )
+        # Mark completion only after connector cleanup and gateway restart succeed.
+        provision_callback_completed(True)
+        return result
 
 
 @app.put("/api/v1/browser/backup")
@@ -1764,6 +1767,30 @@ def _ready_loopback(agents):
     if not _slow_ready_test():
         set_loopback_error("local API did not become ready for too long")
         return
+
+    if os.environ.get("SANDBOX_RESTORE_BROWSER") == "true":
+        try:
+            if backups := recent_backups("browser", recent_k=1):
+                restore_browser_profile(backups[0]["name"])
+        except Exception as e:
+            print(f"Initial browser backup restore failed; continuing startup: {e}")
+
+    if os.environ.get("SANDBOX_RESTORE_AGENTS") == "true":
+        try:
+            if backups := recent_backups("agents", recent_k=1):
+                restore_agent_profiles(backups[0]["name"])
+                # Pass restored profiles to the callback below to synchronize
+                # model bindings and profile references with the central database.
+                agents = [
+                    {
+                        "id": agent["id"],
+                        "display_name": agent["display_name"],
+                        "model_rid": None,
+                    }
+                    for agent in get_hermes_agents()
+                ]
+        except Exception as e:
+            print(f"Initial agents backup restore failed; continuing startup: {e}")
 
     jwt = os.environ.get("SANDBOX_JWT")
     jwt_cookie_name = os.environ.get("JWT_COOKIE_NAME")
