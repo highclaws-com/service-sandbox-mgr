@@ -1623,30 +1623,34 @@ def restore_agent_profiles(name: str = Body(embed=True)):
     Returns status:string. 404: the backup zip does not exist.
     """
     with _agent_update_lock:
-        if not _existing_backup_file(name):
-            raise HTTPException(status_code=404, detail="Backup not found")
-        # Stop the gateway to prevent concurrent writes while restoring state.db.
-        # `hermes import` neither stops it nor, inside a container, restarts it;
-        # _reload_connectors below restarts it.
-        docker_service_exec(
-            "sandbox_env", "supervisorctl", "-c", SANDBOX_CORE_SUPERVISOR_CONF,
-            "stop", HERMES_GATEWAY_PROGRAM,
-        )
-        docker_service_exec(
-            "sandbox_env", "hermes", "import", "--force",
-            os.path.join("/worktrees", name), user="agent",
-        )
-        agents = [
-            {**agent, "model_rid": None, "model": None}
-            for agent in get_hermes_agents()
-        ]
-        _update_agents(agents)
-        result = _reload_connectors(
-            [{"profile_id": agent["id"], "rows": []} for agent in agents]
-        )
+        result = _restore_agent_profiles(name)
         # Mark completion only after connector cleanup and gateway restart succeed.
         provision_callback_completed(True)
         return result
+
+
+def _restore_agent_profiles(name: str):
+    if not _existing_backup_file(name):
+        raise HTTPException(status_code=404, detail="Backup not found")
+    # Stop the gateway to prevent concurrent writes while restoring state.db.
+    # `hermes import` neither stops it nor, inside a container, restarts it;
+    # _reload_connectors below restarts it.
+    docker_service_exec(
+        "sandbox_env", "supervisorctl", "-c", SANDBOX_CORE_SUPERVISOR_CONF,
+        "stop", HERMES_GATEWAY_PROGRAM,
+    )
+    docker_service_exec(
+        "sandbox_env", "hermes", "import", "--force",
+        os.path.join("/worktrees", name), user="agent",
+    )
+    agents = [
+        {**agent, "model_rid": None, "model": None}
+        for agent in get_hermes_agents()
+    ]
+    _update_agents(agents)
+    return _reload_connectors(
+        [{"profile_id": agent["id"], "rows": []} for agent in agents]
+    )
 
 
 @app.put("/api/v1/browser/backup")
@@ -1778,7 +1782,10 @@ def _ready_loopback(agents):
     if os.environ.get("SANDBOX_RESTORE_AGENTS") == "true":
         try:
             if backups := recent_backups("agents", recent_k=1):
-                restore_agent_profiles(backups[0]["name"])
+                # Leave the marker to the callback below: if the callback fails,
+                # the next start restores from the same backup and retries it.
+                with _agent_update_lock:
+                    _restore_agent_profiles(backups[0]["name"])
                 # Pass restored profiles to the callback below to synchronize
                 # model bindings and profile references with the central database.
                 agents = [
