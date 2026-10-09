@@ -1483,13 +1483,7 @@ def update_agents(agents: list[dict] = Body(embed=True, json_schema_extra={
     500: update failed.
     """
     with _agent_update_lock:
-        result = _update_agents(agents)
-        # The sandbox_env entrypoint deletes profiles/* on startup when this marker
-        # is absent (a failed initial callback leaves it absent). Record that the
-        # requested profiles are provisioned so a later sandbox_env restart keeps
-        # them.
-        provision_callback_completed(True)
-        return result
+        return _update_agents(agents)
 
 
 def _update_agents(agents: list[dict]):
@@ -1623,10 +1617,7 @@ def restore_agent_profiles(name: str = Body(embed=True)):
     Returns status:string. 404: the backup zip does not exist.
     """
     with _agent_update_lock:
-        result = _restore_agent_profiles(name)
-        # Mark completion only after connector cleanup and gateway restart succeed.
-        provision_callback_completed(True)
-        return result
+        return _restore_agent_profiles(name)
 
 
 def _restore_agent_profiles(name: str):
@@ -1833,6 +1824,12 @@ def _ready_loopback(agents):
                 if not _track_provision_job(api_prefix, reload_job_id, jwt_cookie_name, jwt):
                     set_loopback_error(f"reload job failed or timed out: {reload_job_id}")
                     return
+                # The sandbox_env entrypoint deletes profiles/* on startup when this marker
+                # is absent (a failed initial callback leaves it absent). Record that the
+                # requested profiles are provisioned so a later sandbox_env restart keeps
+                # them.
+                # Mark completion only after connector cleanup and gateway restart succeed.
+                # The central job must also finish its database updates first.
                 provision_callback_completed(True)
                 return
 
