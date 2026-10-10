@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 
 from fastapi import HTTPException
 
@@ -26,10 +27,16 @@ def docker_service_exec(service, *args, user=None):
     command = ["docker", "exec"]
     if user is not None:
         command += ["-u", user]
-    return subprocess.run(
-        [*command, containers[0], *args],
-        capture_output=True, text=True, check=True,
-    )
+    try:
+        return subprocess.run(
+            [*command, containers[0], *args],
+            capture_output=True, text=True, check=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        for output in (exc.stdout, exc.stderr):
+            if output:
+                print(output, file=sys.stderr, end="", flush=True)
+        raise
 
 
 def _get_docker_project():
