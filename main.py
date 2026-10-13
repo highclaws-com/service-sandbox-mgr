@@ -941,10 +941,13 @@ def get_ssh_key():
 
 @app.post("/api/v1/ssh/key")
 def rotate_ssh_key():
-    """Rotate the reverse tunnel key; the old key stops working for new
-    connections. Returns status:string, key:string.
+    """Rotate the reverse tunnel key and drop any active tunnel sessions.
+    Returns status:string, key:string.
     """
     _write_reverse_ssh_keys(rotate_client_key=True)
+    restart_supervisor_program(
+        "sandbox_env", "reverse-ssh", SANDBOX_CORE_SUPERVISOR_CONF,
+    )
     return get_ssh_key()
 
 
