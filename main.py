@@ -623,6 +623,11 @@ def get_overview():
         overview["guacamole"] = {"status": "ok"}
 
     try:
+        overview["reverse_ssh"] = get_ssh_status()
+    except Exception as e:
+        overview["reverse_ssh"] = {"status": "error", "detail": str(e)}
+
+    try:
         overview["db"] = list_db_and_tables()
     except HTTPException as e:
         overview["db"] = {"status": "error", "detail": e.detail}
@@ -941,6 +946,17 @@ def rotate_ssh_key():
     """
     _write_reverse_ssh_keys(rotate_client_key=True)
     return get_ssh_key()
+
+
+@app.get("/api/v1/ssh/status")
+def get_ssh_status():
+    """Whether a reverse tunnel is up, i.e. 127.0.0.1:2222 in sandbox_env is
+    listening. Returns status:string, connected:boolean.
+    """
+    listening = docker_service_exec(
+        "sandbox_env", "ss", "-Htln", "src", "127.0.0.1:2222",
+    ).stdout
+    return {"status": "ok", "connected": bool(listening.strip())}
 
 
 @app.get("/api/v1/browser/tabs")
