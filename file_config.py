@@ -460,6 +460,13 @@ def reload_hermes_env(
             "DISCORD_ALLOWED_CHANNELS": key.get("allowed_channels", ""),
             "DISCORD_ALLOWED_ROLES": key.get("allowed_roles", ""),
         }
+    elif provider == "NaoNao":
+        env = {
+            "NAONAO_BOT_TOKEN": key.get("bot_token", ""),
+            "NAONAO_API_BASE": "https://www.naonaoai.com",
+            "NAONAO_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
+            "NAONAO_ALLOWED_USERS": key.get("allowed_users", ""),
+        }
     elif provider == "Telegram":
         allowed_users = key.get("allowed_users", "")
         env = {
@@ -550,6 +557,7 @@ def get_configured_connectors(profile: str = "default") -> list[dict]:
         lines = []
     envkey2provider = {
         "DISCORD_BOT_TOKEN": "Discord",
+        "NAONAO_BOT_TOKEN": "NaoNao",
         "TELEGRAM_BOT_TOKEN": "Telegram",
         "SLACK_BOT_TOKEN": "Slack",
         "FEISHU_APP_ID": "Feishu",
