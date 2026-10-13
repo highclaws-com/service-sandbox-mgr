@@ -1,3 +1,4 @@
+import base64
 import os
 import re
 import uuid
@@ -13,6 +14,7 @@ import urllib.request
 import urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Literal
 from fastapi import Body, FastAPI, HTTPException, Query
@@ -151,6 +153,9 @@ MAX_SANDBOX_AGENTS = int(os.environ["MAX_SANDBOX_AGENTS"])
 
 # Rsync
 RSYNC_SECRETS_FILE = os.environ["RSYNC_SECRETS_FILE"]
+
+# Reverse SSH keys: host_key, client_key and authorized_keys.
+REVERSE_SSH_DIR = Path(os.environ["REVERSE_SSH_DIR"])
 
 # Browser
 BROWSER_HOST = os.environ.get("BROWSER_HOST", "web_browser")
@@ -899,6 +904,43 @@ def rotate_rsync_token():
         return {"status": "ok", "token": new_token}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+def _write_reverse_ssh_keys(rotate_client_key=False):
+    """Create missing host_key and client_key, then write authorized_keys.
+    rotate_client_key=True replaces client_key; sshd reads authorized_keys
+    on each login."""
+    if rotate_client_key:
+        (REVERSE_SSH_DIR / "client_key").unlink()
+    for name in ("host_key", "client_key"):
+        key_path = REVERSE_SSH_DIR / name
+        if not key_path.exists():
+            subprocess.run(
+                ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key_path],
+                check=True,
+            )
+    (REVERSE_SSH_DIR / "authorized_keys").write_text(
+        (REVERSE_SSH_DIR / "client_key.pub").read_text()
+    )
+
+
+@app.get("/api/v1/ssh/key")
+def get_ssh_key():
+    """The `hc reverse-ssh --key` value: base64 of
+    {"key": <client private key>, "host_key": <tunnel sshd public key>}."""
+    private_key = (REVERSE_SSH_DIR / "client_key").read_text()
+    host_key = (REVERSE_SSH_DIR / "host_key.pub").read_text().strip()
+    payload = json.dumps({"key": private_key, "host_key": host_key})
+    return {"status": "ok", "key": base64.b64encode(payload.encode()).decode()}
+
+
+@app.post("/api/v1/ssh/key")
+def rotate_ssh_key():
+    """Rotate the reverse tunnel key; the old key stops working for new
+    connections. Returns status:string, key:string.
+    """
+    _write_reverse_ssh_keys(rotate_client_key=True)
+    return get_ssh_key()
 
 
 @app.get("/api/v1/browser/tabs")
@@ -1907,6 +1949,7 @@ def _init_tutorial_disk(locale):
 if __name__ == "__main__":
     assert _check_jfs_mounted()
     _init_disks()
+    _write_reverse_ssh_keys()
 
     init_locale = os.environ.get("SANDBOX_INIT_LOCALE")
     _init_tutorial_disk(init_locale)
