@@ -950,8 +950,12 @@ def rotate_ssh_key():
     Returns status:string, key:string.
     """
     _write_reverse_ssh_keys(rotate_client_key=True)
-    restart_supervisor_program(
-        "sandbox_env", "reverse-ssh", SANDBOX_CORE_SUPERVISOR_CONF,
+    # Kill tunnel sessions, which leave sshd's process group.
+    # pkill returns 1 when there are no matching sessions.
+    docker_service_exec(
+        "sandbox_env", "sh", "-c",
+        'pkill -KILL -u tunnel || test "$?" -eq 1',
+        user="root",
     )
     return get_ssh_key()
 
