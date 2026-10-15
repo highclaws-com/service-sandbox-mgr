@@ -19,6 +19,11 @@ PROVISION_CALLBACK_MARKER = os.environ.get(
     "PROVISION_CALLBACK_MARKER", f"{HERMES_DIR}/provision_callback_completed",
 )
 
+# Exists only when the user turned off scheduled agent profile backups.
+HERMES_PROFILES_NO_AUTO_BACKUP_MARKER = os.path.join(
+    HERMES_DIR, "profiles_no_auto_backup",
+)
+
 BROWSER_EGRESS_CONFIG_FILE = os.environ.get(
     "BROWSER_EGRESS_CONFIG_FILE", "/mnt/browser_egress/wg_ip"
 )

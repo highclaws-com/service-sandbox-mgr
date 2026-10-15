@@ -8,6 +8,7 @@ import uvicorn
 import secrets
 import threading
 import time
+import traceback
 import json
 import shutil
 import glob
@@ -36,6 +37,7 @@ from file_config import (
     PROFILE_NAME_REGEX,
     HERMES_PROFILES_DIR,
     HERMES_PROFILE_STAGING_DIR,
+    HERMES_PROFILES_NO_AUTO_BACKUP_MARKER,
     cleanup_staged_profiles,
     clear_profile_remnants,
     reload_profile_configs,
@@ -185,6 +187,11 @@ longrun_process = None
 # Records whether the provision callback failed in the current process and why.
 provision_callback_error = None
 search_status = None
+
+# Seconds between scheduled agent profile backups: 3h -> 10800.
+HERMES_PROFILES_AUTO_BACKUP_INTERVAL_SECONDS = 3 * 3600
+# Newest agent profile backup zips kept; older ones are deleted.
+HERMES_PROFILES_BACKUP_RETENTION = 10
 
 JFS_INFO_TIMEOUT_SECONDS = 10
 USAGE_REFRESH_POLL_SECONDS = 2
@@ -431,6 +438,23 @@ def _monitor_indexing():
                 time.sleep(1)
 
 
+def _schedule_hermes_profiles_backup():
+    # wait() returns True only on shutdown, so the first backup runs one
+    # interval after startup, not on every manager restart.
+    while not shutdown_event.wait(
+        HERMES_PROFILES_AUTO_BACKUP_INTERVAL_SECONDS,
+    ):
+        if (
+            not provision_callback_completed()
+            or os.path.exists(HERMES_PROFILES_NO_AUTO_BACKUP_MARKER)
+        ):
+            continue
+        try:
+            backup_agent_profiles()
+        except Exception:
+            traceback.print_exc()
+
+
 def _monitor_disk_usage():
     while not shutdown_event.is_set():
         try:
@@ -528,6 +552,11 @@ async def lifespan(app: FastAPI):
     thread_indexing = threading.Thread(target=_monitor_indexing, daemon=True)
     thread_indexing.start()
 
+    thread_hermes_profiles_backup = threading.Thread(
+        target=_schedule_hermes_profiles_backup, daemon=True,
+    )
+    thread_hermes_profiles_backup.start()
+
     yield
     shutdown_event.set()
     if longrun_process and longrun_process.poll() is None:
@@ -535,6 +564,7 @@ async def lifespan(app: FastAPI):
     thread_activity.join(timeout=5)
     thread_disk_usage.join(timeout=5)
     thread_indexing.join(timeout=5)
+    thread_hermes_profiles_backup.join(timeout=5)
 
 
 ###########################
@@ -1656,9 +1686,9 @@ def recent_backups(
 
 
 @app.put("/api/v1/agents/backup")
-def backup_agent_profiles(retention: int = Body(10, embed=True, ge=1)):
+def backup_agent_profiles():
     """Back up all agent profiles to a zip in the worktrees root, and delete
-    older agent backups so that only the newest `retention` remain.
+    older agent backups so that only the newest 10 remain.
 
     Returns status:string.
     """
@@ -1670,9 +1700,36 @@ def backup_agent_profiles(retention: int = Body(10, embed=True, ge=1)):
             "sandbox_env", "hermes", "backup", "-o",
             _new_backup_path("/worktrees", "agents-profile"), user="agent",
         )
-        for backup in recent_backups("agents", recent_k=None)[retention:]:
+        for backup in recent_backups(
+            "agents", recent_k=None,
+        )[HERMES_PROFILES_BACKUP_RETENTION:]:
             os.remove(os.path.join(DISKS_DIR, backup["name"]))
     return {"status": "ok"}
+
+
+@app.get("/api/v1/agents/auto-backup")
+def get_hermes_profiles_auto_backup():
+    """Read whether agent profiles are backed up every 3 hours.
+
+    Returns status:string, enabled:boolean.
+    """
+    return {
+        "status": "ok",
+        "enabled": not os.path.exists(HERMES_PROFILES_NO_AUTO_BACKUP_MARKER),
+    }
+
+
+@app.put("/api/v1/agents/auto-backup")
+def set_hermes_profiles_auto_backup(enabled: bool = Body(embed=True)):
+    """Turn the 3-hourly agent profile backup on or off.
+
+    Returns status:string, enabled:boolean.
+    """
+    if enabled:
+        Path(HERMES_PROFILES_NO_AUTO_BACKUP_MARKER).unlink(missing_ok=True)
+    else:
+        Path(HERMES_PROFILES_NO_AUTO_BACKUP_MARKER).touch()
+    return get_hermes_profiles_auto_backup()
 
 
 @app.put("/api/v1/agents/restore")
