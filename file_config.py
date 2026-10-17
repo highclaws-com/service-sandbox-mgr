@@ -118,6 +118,19 @@ def get_hermes_agents() -> list[dict]:
     return agents
 
 
+def read_hermes_config() -> str:
+    with open(_get_hermes_path("default", "config.yaml"), "r") as f:
+        return f.read()
+
+
+def write_hermes_configs(config: str):
+    # Overwrite config.yaml of every agent, e.g. after a restore:
+    # profiles/foo/config.yaml from the backup -> `config`.
+    for agent in get_hermes_agents():
+        with open(_get_hermes_path(agent["id"], "config.yaml"), "w") as f:
+            f.write(config)
+
+
 def set_hermes_agent(profile: str, display_name: str | None, model_rid: int | None):
     with open(_get_hermes_path(profile, "profile.yaml"), "w", encoding="utf-8") as f:
         yaml.safe_dump({

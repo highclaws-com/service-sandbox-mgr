@@ -52,6 +52,8 @@ from file_config import (
     update_hermes_timezone,
     get_hermes_timezone,
     get_hermes_agents,
+    read_hermes_config,
+    write_hermes_configs,
     set_hermes_agent,
     write_profile_api_key,
     provision_callback_completed,
@@ -1757,10 +1759,14 @@ def _restore_agent_profiles(name: str):
         "sandbox_env", "supervisorctl", "-c", SANDBOX_CORE_SUPERVISOR_CONF,
         "stop", HERMES_GATEWAY_PROGRAM,
     )
+    # The service owns config.yaml, so keep the current one, which includes
+    # the sandbox timezone, instead of the backup's possibly outdated copy.
+    config = read_hermes_config()
     docker_service_exec(
         "sandbox_env", "hermes", "import", "--force",
         os.path.join("/worktrees", name), user="agent",
     )
+    write_hermes_configs(config)
     agents = [
         {**agent, "model_rid": None, "model": None}
         for agent in get_hermes_agents()
