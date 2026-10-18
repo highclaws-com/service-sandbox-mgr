@@ -1765,7 +1765,10 @@ def _restore_agent_profiles(name: str):
             "sandbox_env", "hermes", "import", "--force",
             os.path.join("/worktrees", name), user="agent",
         )
-    docker_service_exec("sandbox_env", "copy-hermes-init.sh", user="agent")
+    docker_service_exec(
+        "sandbox_env", "copy-hermes-init.sh", "--only-hooks-and-plugins",
+        user="agent",
+    )
     agents = [
         {**agent, "model_rid": None, "model": None}
         for agent in get_hermes_agents()
