@@ -6,6 +6,7 @@ import shutil
 import urllib.request
 import yaml
 import tomlkit
+from contextlib import contextmanager
 from fastapi import HTTPException
 
 HOST_SECRETS_DIR = os.environ.get("HOST_SECRETS_DIR", "/host_secrets")
@@ -118,12 +119,11 @@ def get_hermes_agents() -> list[dict]:
     return agents
 
 
-def read_hermes_config() -> str:
+@contextmanager
+def save_and_restore_hermes_config():
     with open(_get_hermes_path("default", "config.yaml"), "r") as f:
-        return f.read()
-
-
-def write_hermes_configs(config: str):
+        config = f.read()
+    yield
     # Overwrite config.yaml of every agent, e.g. after a restore:
     # profiles/foo/config.yaml from the backup -> `config`.
     for agent in get_hermes_agents():
@@ -153,7 +153,7 @@ def set_hermes_agent(profile: str, display_name: str | None, model_rid: int | No
             f.write(content)
 
 
-def write_profile_api_key(profile: str):
+def write_profile_api_server_key(profile: str):
     # Hermes resolves each profile's API_SERVER_KEY from that profile's own .env.
     with open(_get_hermes_path(profile, ".env"), "a") as f:
         f.write(f"\nAPI_SERVER_KEY={os.environ['HERMES_API_KEY']}\n")
@@ -166,15 +166,23 @@ def cleanup_staged_profiles(profile_ids: list[str]):
             shutil.rmtree(profile_dir)
 
 
+def clear_profile_tombstones(profile_id: str | None = None):
+    deleted = os.path.join(HERMES_PROFILES_DIR, ".deleted")
+    if profile_id is None:
+        shutil.rmtree(deleted, ignore_errors=True)
+    else:
+        deleted = os.path.join(deleted, profile_id)
+        if os.path.exists(deleted):
+            os.unlink(deleted)
+
+
 def clear_profile_remnants(profile_id: str):
     """Remove tombstone and leftover directory left by hermes profile delete.
 
     /host_config/hermes/profiles/.deleted/foo -> gone (else Hermes treats foo as deleted)
     /host_config/hermes/profiles/foo/         -> gone (else os.rename fails)
     """
-    deleted = os.path.join(HERMES_PROFILES_DIR, ".deleted", profile_id)
-    if os.path.exists(deleted):
-        os.unlink(deleted)
+    clear_profile_tombstones(profile_id)
     shutil.rmtree(
         os.path.join(HERMES_PROFILES_DIR, profile_id), ignore_errors=True,
     )
@@ -428,6 +436,9 @@ def _reload_hermes_yaml(
     else:
         model_cfg.pop("source_provider", None)
     yaml_data["model"] = model_cfg
+    # A new profile's image config has no sandbox timezone, so copy it from the default agent.
+    # If this is the default agent, the value stays the same.
+    yaml_data["timezone"] = get_hermes_timezone()["timezone"]
     _set_model_context_len(yaml_data, provider, model_id)
 
     with open(path, "w") as f:

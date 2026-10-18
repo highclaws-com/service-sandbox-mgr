@@ -40,6 +40,7 @@ from file_config import (
     HERMES_PROFILES_NO_AUTO_BACKUP_MARKER,
     cleanup_staged_profiles,
     clear_profile_remnants,
+    clear_profile_tombstones,
     reload_profile_configs,
     reload_hermes_env,
     get_configured_connectors,
@@ -52,10 +53,9 @@ from file_config import (
     update_hermes_timezone,
     get_hermes_timezone,
     get_hermes_agents,
-    read_hermes_config,
-    write_hermes_configs,
+    save_and_restore_hermes_config,
     set_hermes_agent,
-    write_profile_api_key,
+    write_profile_api_server_key,
     provision_callback_completed,
 )
 
@@ -328,19 +328,11 @@ def _provision_profile(profile_id: str):
         user="agent",
     )
 
-    # Copy default config, hooks, and plugins into the staged profile.
     docker_service_exec(
-        "sandbox_env", "cp", "-R",
-        "/home/agent/.hermes/config.yaml",
-        "/home/agent/.hermes/hooks",
-        "/home/agent/.hermes/plugins",
-        staging_path, user="agent",
-    )
-    write_profile_api_key(profile_id)
-    docker_service_exec(
-        "sandbox_env", "cp", "/home/agent/SOUL.init.md", f"{staging_path}/SOUL.md",
+        "sandbox_env", "copy-hermes-init.sh", "--seed", staging_path,
         user="agent",
     )
+    write_profile_api_server_key(profile_id)
     docker_service_exec(
         "sandbox_env", "touch", f"{staging_path}/profile.yaml",
         user="agent",
@@ -1761,12 +1753,19 @@ def _restore_agent_profiles(name: str):
     )
     # The service owns config.yaml, so keep the current one, which includes
     # the sandbox timezone, instead of the backup's possibly outdated copy.
-    config = read_hermes_config()
-    docker_service_exec(
-        "sandbox_env", "hermes", "import", "--force",
-        os.path.join("/worktrees", name), user="agent",
-    )
-    write_hermes_configs(config)
+    with save_and_restore_hermes_config():
+        # `hermes import` only adds files: profiles/foo/ absent from the backup -> gone.
+        for agent in get_hermes_agents()[1:]:
+            docker_service_exec(
+                "sandbox_env", "hermes", "profile", "delete", agent["id"], "--yes",
+                user="agent",
+            )
+        clear_profile_tombstones()
+        docker_service_exec(
+            "sandbox_env", "hermes", "import", "--force",
+            os.path.join("/worktrees", name), user="agent",
+        )
+    docker_service_exec("sandbox_env", "copy-hermes-init.sh", user="agent")
     agents = [
         {**agent, "model_rid": None, "model": None}
         for agent in get_hermes_agents()
