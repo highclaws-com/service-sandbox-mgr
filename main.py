@@ -20,6 +20,7 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Literal
 from fastapi import Body, FastAPI, HTTPException, Query
+from fastapi.responses import JSONResponse
 
 import psycopg
 from psycopg import sql
@@ -194,6 +195,13 @@ search_status = None
 HERMES_PROFILES_AUTO_BACKUP_INTERVAL_SECONDS = 3 * 3600
 # Newest agent profile backup zips kept; older ones are deleted.
 HERMES_PROFILES_BACKUP_RETENTION = 10
+# Seconds a backup request waits before answering 202 while the backup keeps
+# running: 2min -> 120.
+HERMES_PROFILES_BACKUP_WAIT_SECONDS = 120
+# Runs agent profile backups in the background, without a time limit.
+agent_backup_executor = ThreadPoolExecutor(max_workers=1)
+# Held from an agent profile backup's start until it finishes.
+agent_backup_lock = threading.Lock()
 
 JFS_INFO_TIMEOUT_SECONDS = 10
 USAGE_REFRESH_POLL_SECONDS = 2
@@ -247,6 +255,23 @@ def _existing_backup_file(name: str) -> str | None:
     if "/" not in name and name.endswith(".zip") and os.path.isfile(path):
         return path
     return None
+
+
+def _backup_agent_profiles():
+    with _agent_update_lock:
+        # No need to stop the gateway: `hermes backup` only reads the agents'
+        # data, and it reads each SQLite db with sqlite3.backup(), which gives
+        # a clean copy even while the agents write to it.
+        try:
+            docker_service_exec(
+                "sandbox_env", "hermes", "backup", "-o",
+                _new_backup_path("/worktrees", "agents-profile"), user="agent",
+            )
+        finally:
+            for backup in recent_backups(
+                "agents", recent_k=None,
+            )[HERMES_PROFILES_BACKUP_RETENTION:]:
+                os.remove(os.path.join(DISKS_DIR, backup["name"]))
 
 
 def _get_disk_usage(disk):
@@ -1684,20 +1709,35 @@ def backup_agent_profiles():
     """Back up all agent profiles to a zip in the worktrees root, and delete
     older agent backups so that only the newest 10 remain.
 
-    Returns status:string.
+    Returns status:string. 202: the backup is still running after
+    HERMES_PROFILES_BACKUP_WAIT_SECONDS; it continues, so check /worktrees
+    for the new zip later.
+    409: a previous backup is still running.
     """
-    with _agent_update_lock:
-        # No need to stop the gateway: `hermes backup` only reads the agents'
-        # data, and it reads each SQLite db with sqlite3.backup(), which gives
-        # a clean copy even while the agents write to it.
-        docker_service_exec(
-            "sandbox_env", "hermes", "backup", "-o",
-            _new_backup_path("/worktrees", "agents-profile"), user="agent",
+    if not agent_backup_lock.acquire(blocking=False):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "A previous agent backup is still running. Check "
+                "/worktrees for the new zip later."
+            ),
         )
-        for backup in recent_backups(
-            "agents", recent_k=None,
-        )[HERMES_PROFILES_BACKUP_RETENTION:]:
-            os.remove(os.path.join(DISKS_DIR, backup["name"]))
+
+    future = agent_backup_executor.submit(_backup_agent_profiles)
+    future.add_done_callback(lambda _: agent_backup_lock.release())
+
+    try:
+        # Waits until the backup finishes or the wait time passes, whichever
+        # comes first.
+        future.result(timeout=HERMES_PROFILES_BACKUP_WAIT_SECONDS)
+    except TimeoutError:
+        return JSONResponse(status_code=202, content={
+            "status": "timeout",
+            "detail": (
+                "The agent backup is taking longer than expected and is "
+                "still running. Check /worktrees for the new zip later."
+            ),
+        })
     return {"status": "ok"}
 
 
