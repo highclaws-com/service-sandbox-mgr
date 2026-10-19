@@ -3,12 +3,15 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import urllib.request
 import yaml
 import tomlkit
 from contextlib import contextmanager
 from fastapi import HTTPException
 
+AGENT_UID = int(os.environ.get("AGENT_UID", "1000"))
+AGENT_GID = int(os.environ.get("AGENT_GID", "1000"))
 HOST_SECRETS_DIR = os.environ.get("HOST_SECRETS_DIR", "/host_secrets")
 CLAWSHELL_CONFIG_PATH = "/host_config/clawshell.toml"
 HERMES_DIR = "/host_config/hermes"
@@ -51,6 +54,18 @@ HERMES_PERSONA_PROMPT_SUFFIX = """
 - Your name is defined by the prompt above (if you see two, the last one takes effect);
 - If your user asks for your name, this "name" is what you should answer with.
 """.strip()
+
+
+def ensure_agent_owned(path, recursive=False):
+    if not isinstance(path, int) and not os.path.exists(path):
+        with open(path, "a"):
+            pass
+    if recursive and os.path.isdir(path):
+        subprocess.run(
+            ["chown", "-R", f"{AGENT_UID}:{AGENT_GID}", path], check=True,
+        )
+    else:
+        os.chown(path, AGENT_UID, AGENT_GID)
 
 
 def _get_hermes_path(profile: str, filename: str) -> str:
@@ -128,11 +143,13 @@ def save_and_restore_hermes_config():
     # profiles/foo/config.yaml from the backup -> `config`.
     for agent in get_hermes_agents():
         with open(_get_hermes_path(agent["id"], "config.yaml"), "w") as f:
+            ensure_agent_owned(f.fileno())
             f.write(config)
 
 
 def set_hermes_agent(profile: str, display_name: str | None, model_rid: int | None):
     with open(_get_hermes_path(profile, "profile.yaml"), "w", encoding="utf-8") as f:
+        ensure_agent_owned(f.fileno())
         yaml.safe_dump({
             "display_name": display_name,
             "model_rid": model_rid,
@@ -150,12 +167,14 @@ def set_hermes_agent(profile: str, display_name: str | None, model_rid: int | No
             content = f"{HERMES_PERSONA_NAME_PREFIX}{display_name}\n\n{content}"
 
         with open(soul_path, "w", encoding="utf-8") as f:
+            ensure_agent_owned(f.fileno())
             f.write(content)
 
 
 def write_profile_api_server_key(profile: str):
     # Hermes resolves each profile's API_SERVER_KEY from that profile's own .env.
     with open(_get_hermes_path(profile, ".env"), "a") as f:
+        ensure_agent_owned(f.fileno())
         f.write(f"\nAPI_SERVER_KEY={os.environ['HERMES_API_KEY']}\n")
 
 
@@ -190,8 +209,7 @@ def clear_profile_remnants(profile_id: str):
 
 def provision_callback_completed(completed=False):
     if completed:
-        with open(PROVISION_CALLBACK_MARKER, "a"):
-            pass
+        ensure_agent_owned(PROVISION_CALLBACK_MARKER)
     return os.path.exists(PROVISION_CALLBACK_MARKER)
 
 
@@ -256,6 +274,7 @@ def update_hermes_persona_prompt(prompt: str, profile: str = "default") -> dict:
         prompt = f"{HERMES_PERSONA_NAME_PREFIX}{display_name}\n\n{prompt}"
 
     with open(_get_hermes_path(profile, "SOUL.md"), "w", encoding="utf-8") as f:
+        ensure_agent_owned(f.fileno())
         f.write(prompt)
         if not prompt.endswith("\n"):
             f.write("\n")
@@ -442,6 +461,7 @@ def _reload_hermes_yaml(
     _set_model_context_len(yaml_data, provider, model_id)
 
     with open(path, "w") as f:
+        ensure_agent_owned(f.fileno())
         yaml.safe_dump(yaml_data, f, default_flow_style=False, sort_keys=False)
 
 
@@ -575,6 +595,7 @@ def reload_hermes_env(
     lines.extend(f"{prefix}{env_key}={value}\n" for env_key, value in env.items())
 
     with open(env_path, "w") as f:
+        ensure_agent_owned(f.fileno())
         f.writelines(lines)
 
 
@@ -630,6 +651,7 @@ def update_hermes_timezone(timezone_str: str):
             del yaml_data["timezone"]
 
         with open(path, "w") as f:
+            ensure_agent_owned(f.fileno())
             yaml.safe_dump(yaml_data, f, default_flow_style=False, sort_keys=False)
 
     with open(BROWSER_TIMEZONE_CONFIG_FILE, "w", encoding="utf-8") as f:

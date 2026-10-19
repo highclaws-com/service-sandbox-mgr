@@ -35,6 +35,7 @@ from docker_utils import (
     restart_supervisor_program,
 )
 from file_config import (
+    ensure_agent_owned,
     PROFILE_NAME_REGEX,
     HERMES_PROFILES_DIR,
     HERMES_PROFILE_STAGING_DIR,
@@ -150,8 +151,6 @@ DISKS_DIR = os.path.join(JFS_MNT, os.environ["DISKS_FOLDER_NAME"])
 BIRTH_DIR = DISKS_DIR + ".birth"
 JFS_MOUNT_CONTAINER = os.environ["JFS_MOUNT_CONTAINER"]
 JFS_REDIS_CONTAINER = os.environ["JFS_REDIS_CONTAINER"]
-AGENT_UID = int(os.environ.get("AGENT_UID", "1000"))
-AGENT_GID = int(os.environ.get("AGENT_GID", "1000"))
 
 # Unicode letters, numbers, underscores, spaces, and hyphens.
 VALID_NAME_REGEX = re.compile(r"^[\w -]+$")
@@ -234,15 +233,6 @@ def _open_control_plane_request(req: urllib.request.Request, timeout: int = 12):
     req.add_header("User-Agent", "curl/8.2.1")
     req.add_header("Accept", "application/json")
     return urllib.request.urlopen(req, timeout=timeout)
-
-
-def _chown_agent(path, recursive=False):
-    if not recursive or not os.path.isdir(path):
-        os.chown(path, AGENT_UID, AGENT_GID)
-        return
-
-    if recursive:
-        subprocess.run(["chown", "-R", f"{AGENT_UID}:{AGENT_GID}", path])
 
 
 def _new_backup_path(root: str, kind: str) -> str:
@@ -803,7 +793,7 @@ def create_disk(name: str):
     try:
         open(birth_marker, "a").close()
         os.makedirs(full_path)
-        _chown_agent(full_path)
+        ensure_agent_owned(full_path)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -847,7 +837,7 @@ def clone_disk(old: str, new: str):
 
         birth_marker = os.path.join(BIRTH_DIR, new)
         open(birth_marker, "a").close()
-        _chown_agent(new_path, recursive=False)
+        ensure_agent_owned(new_path, recursive=False)
 
     except subprocess.CalledProcessError as e:
         raise HTTPException(status_code=500, detail=f"Clone failed: {e.stderr}")
@@ -1762,7 +1752,7 @@ def set_hermes_profiles_auto_backup(enabled: bool = Body(embed=True)):
     if enabled:
         Path(HERMES_PROFILES_NO_AUTO_BACKUP_MARKER).unlink(missing_ok=True)
     else:
-        Path(HERMES_PROFILES_NO_AUTO_BACKUP_MARKER).touch()
+        ensure_agent_owned(HERMES_PROFILES_NO_AUTO_BACKUP_MARKER)
     return get_hermes_profiles_auto_backup()
 
 
@@ -1836,7 +1826,7 @@ def backup_browser_profile(retention: int = Body(10, embed=True, ge=1)):
             stop_browser()
         try:
             shutil.make_archive(backup.removesuffix(".zip"), "zip", BROWSER_PROFILE_DIR)
-            _chown_agent(backup)
+            ensure_agent_owned(backup)
         finally:
             if running:
                 start_browser()
@@ -2034,7 +2024,7 @@ def _get_initial_agents() -> list:
 def _init_disks():
     os.makedirs(DISKS_DIR, exist_ok=True)
     os.makedirs(BIRTH_DIR, exist_ok=True)
-    _chown_agent(DISKS_DIR)
+    ensure_agent_owned(DISKS_DIR)
 
     if not os.path.exists(os.path.join(DISKS_DIR, INIT_DISK_NAME)):
         create_disk(INIT_DISK_NAME)
@@ -2071,7 +2061,7 @@ def _init_tutorial_disk(locale):
                 os.path.join(locale_src, item),
                 os.path.join(tutorial_dst, item)
             )
-        _chown_agent(tutorial_dst, recursive=True)
+        ensure_agent_owned(tutorial_dst, recursive=True)
 
     except Exception as e:
         print(f"Failed to clone tutorial: {e}")
