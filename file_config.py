@@ -575,6 +575,17 @@ def reload_hermes_env(
             "WEIXIN_GROUP_ALLOWED_USERS": key.get("group_allowed_users", ""),
             "WEIXIN_HOME_CHANNEL": key.get("home_channel", ""),
         }
+    elif provider == "Buzz":
+        # Empty BUZZ_CHANNELS watches every channel the identity joined;
+        # empty BUZZ_HOME_CHANNEL defaults to the first explicit BUZZ_CHANNELS entry.
+        env = {
+            "BUZZ_RELAY_URL": key.get("relay_url", ""),
+            "BUZZ_PRIVATE_KEY": key.get("private_key", ""),
+            "BUZZ_CHANNELS": key.get("watched_channels", ""),
+            "BUZZ_HOME_CHANNEL": key.get("home_channel", ""),
+            "BUZZ_ALLOWED_USERS": key.get("allowed_users", ""),
+            "BUZZ_ALLOW_ALL_USERS": key.get("allow_all_users", "false"),
+        }
     else:
         raise NotImplementedError(f"provider '{provider}' not implemented yet.")
 
@@ -614,6 +625,7 @@ def get_configured_connectors(profile: str = "default") -> list[dict]:
         "LINE_CHANNEL_ACCESS_TOKEN": "Line",
         "WEIXIN_TOKEN": "Weixin",
         "PHOTON_PROJECT_ID": "Photon",
+        "BUZZ_PRIVATE_KEY": "Buzz",
     }
     connectors = {}
     for line in lines:

@@ -1407,7 +1407,7 @@ def reload_connectors(
                     "properties": {
                         "provider": {"type": "string", "enum": [
                             "Discord", "Telegram", "Slack", "Feishu",
-                            "Line", "Photon", "Weixin", "NaoNao",
+                            "Line", "Photon", "Weixin", "NaoNao", "Buzz",
                         ]},
                         "auth_method": {"type": "string", "default": "token"},
                         "key": {"type": "object", "additionalProperties": True,
