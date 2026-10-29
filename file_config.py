@@ -82,7 +82,7 @@ def _get_hermes_path(profile: str, filename: str) -> str:
     return os.path.join(HERMES_DIR, filename)
 
 
-def _get_hermes_agent_name(profile: str) -> str | None:
+def get_hermes_agent_name(profile: str) -> str | None:
     profile_yaml = _get_hermes_path(profile, "profile.yaml")
     if os.path.exists(profile_yaml):
         try:
@@ -270,7 +270,7 @@ def update_hermes_persona_prompt(prompt: str, profile: str = "default") -> dict:
         raise ValueError("Persona prompt exceeds word limit")
 
     prompt = f"{prompt}\n\n{HERMES_PERSONA_PROMPT_SUFFIX}"
-    if display_name := _get_hermes_agent_name(profile):
+    if display_name := get_hermes_agent_name(profile):
         prompt = f"{HERMES_PERSONA_NAME_PREFIX}{display_name}\n\n{prompt}"
 
     with open(_get_hermes_path(profile, "SOUL.md"), "w", encoding="utf-8") as f:

@@ -30,6 +30,7 @@ from docker_utils import (
     docker_service_exec,
     get_env_image,
     is_docker_service_stopped,
+    publish_buzz_profile,
     recover_stopped_docker_services_on_reboot,
     restart_docker_service,
     restart_supervisor_program,
@@ -55,6 +56,7 @@ from file_config import (
     update_hermes_timezone,
     get_hermes_timezone,
     get_hermes_agents,
+    get_hermes_agent_name,
     save_and_restore_hermes_config,
     set_hermes_agent,
     write_profile_api_server_key,
@@ -1439,6 +1441,8 @@ def _reload_connectors(profiles: list[dict]):
                     row["provider"], row.get("auth_method", "token"),
                     row["key"], profile=profile,
                 )
+                if row["provider"] == "Buzz":
+                    publish_buzz_profile(profile, get_hermes_agent_name(profile))
     except Exception as e:
         print(f"Failed to update connector config: {e}")
         raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")

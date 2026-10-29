@@ -39,6 +39,16 @@ def docker_service_exec(service, *args, user=None):
         raise
 
 
+def publish_buzz_profile(profile, name):
+    # Hermes connects to Buzz only once the key has a profile,
+    # so publish the agent's display name, e.g. "Jenni". A fresh default
+    # agent has no name yet: None -> "Default Assistant".
+    home = "/home/agent/.hermes" + ("" if profile == "default" else f"/profiles/{profile}")
+    docker_service_exec("sandbox_env", "sh", "-c",
+        f'set -a; . {home}/.env; buzz users set-profile --name "$0"',
+        name or "Default Assistant", user="agent")
+
+
 def _get_docker_project():
     manager = json.loads(subprocess.run(
         [
