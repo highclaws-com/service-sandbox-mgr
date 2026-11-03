@@ -195,14 +195,14 @@ search_status = None
 # Seconds between scheduled agent profile backups: 3h -> 10800.
 HERMES_PROFILES_AUTO_BACKUP_INTERVAL_SECONDS = 3 * 3600
 # Newest agent profile backup zips kept; older ones are deleted.
-HERMES_PROFILES_BACKUP_RETENTION = 10
+HERMES_PROFILES_BACKUP_RETENTION = 3
 # Chat sessions inactive this many days are left out of an agent profile
 # backup zip: 90 -> a session idle since 100 days ago is not in the zip. The
 # agents' own state.db keeps them.
 HERMES_PROFILES_BACKUP_SESSION_DAYS = 90
 # Seconds a backup request waits before answering 202 while the backup keeps
-# running: 2min -> 120.
-HERMES_PROFILES_BACKUP_WAIT_SECONDS = 120
+# running: below the gateway's 60s timeout -> 50.
+HERMES_PROFILES_BACKUP_WAIT_SECONDS = 50
 # Runs agent profile backups in the background, without a time limit.
 agent_backup_executor = ThreadPoolExecutor(max_workers=1)
 # Held from an agent profile backup's start until it finishes.
@@ -1707,7 +1707,7 @@ def recent_backups(
 @app.put("/api/v1/agents/backup")
 def backup_agent_profiles():
     """Back up all agent profiles to a zip in the worktrees root, and delete
-    older agent backups so that only the newest 10 remain.
+    older agent backups so that only the newest 3 remain.
 
     Returns status:string. 202: the backup is still running after
     HERMES_PROFILES_BACKUP_WAIT_SECONDS; it continues, so check /worktrees
@@ -1820,7 +1820,7 @@ def _restore_agent_profiles(name: str):
 
 
 @app.put("/api/v1/browser/backup")
-def backup_browser_profile(retention: int = Body(10, embed=True, ge=1)):
+def backup_browser_profile(retention: int = Body(3, embed=True, ge=1)):
     """Back up the browser profile to a zip in the worktrees root, and delete
     older browser backups so that only the newest `retention` remain.
 
