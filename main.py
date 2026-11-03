@@ -1583,7 +1583,7 @@ def update_agents(agents: list[dict] = Body(embed=True, json_schema_extra={
                 "model_id": {"type": "string"},
                 "auth_method": {"type": "string", "default": "token"},
                 "upstream_overwrite": {"type": "string",
-                    "examples": ["openai:https://api.example.com/v1"]},
+                    "examples": ["openai:https://api.example.com"]},
                 "key": {"type": "object", "additionalProperties": True,
                     "examples": [{"key": "..."}]},
             }},

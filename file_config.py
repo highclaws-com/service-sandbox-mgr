@@ -323,7 +323,9 @@ def _rebuild_profile_model_proxy_keys(profile_models: list[tuple[str, dict]]):
         if upstream_overwrite is not None:
             protocol, base_url = upstream_overwrite.split(":", 1)
             upstream_key = f"profile_{profile}_custom_base_url"
-            upstream[upstream_key] = base_url
+            # Clawshell appends the request path (e.g. "/v1/chat/completions")
+            # verbatim, so a trailing slash would produce "//v1/...".
+            upstream[upstream_key] = base_url.strip().rstrip("/")
             proxy_provider = f"{protocol}:{upstream_key}"
         else:
             provider = model["provider"]
