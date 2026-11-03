@@ -196,6 +196,10 @@ search_status = None
 HERMES_PROFILES_AUTO_BACKUP_INTERVAL_SECONDS = 3 * 3600
 # Newest agent profile backup zips kept; older ones are deleted.
 HERMES_PROFILES_BACKUP_RETENTION = 10
+# Chat sessions inactive this many days are left out of an agent profile
+# backup zip: 90 -> a session idle since 100 days ago is not in the zip. The
+# agents' own state.db keeps them.
+HERMES_PROFILES_BACKUP_SESSION_DAYS = 90
 # Seconds a backup request waits before answering 202 while the backup keeps
 # running: 2min -> 120.
 HERMES_PROFILES_BACKUP_WAIT_SECONDS = 120
@@ -256,8 +260,10 @@ def _backup_agent_profiles():
         # a clean copy even while the agents write to it.
         try:
             docker_service_exec(
-                "sandbox_env", "hermes", "backup", "-o",
-                _new_backup_path("/worktrees", "agents-profile"), user="agent",
+                "sandbox_env", "hermes", "backup",
+                "--prune-older-than", str(HERMES_PROFILES_BACKUP_SESSION_DAYS),
+                "-o", _new_backup_path("/worktrees", "agents-profile"),
+                user="agent",
             )
         finally:
             for backup in recent_backups(
