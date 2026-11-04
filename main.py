@@ -202,8 +202,8 @@ HERMES_PROFILES_BACKUP_RETENTION = 3
 # agents' own state.db keeps them.
 HERMES_PROFILES_BACKUP_SESSION_DAYS = 90
 # Seconds a backup request waits before answering 202 while the backup keeps
-# running: below the gateway's 60s timeout -> 50.
-HERMES_PROFILES_BACKUP_WAIT_SECONDS = 50
+# running; the UI then shows "backup in progress, refresh later": 10s -> 10.
+HERMES_PROFILES_BACKUP_WAIT_SECONDS = 10
 # Runs agent profile backups in the background, without a time limit.
 agent_backup_executor = ThreadPoolExecutor(max_workers=1)
 # Held from an agent profile backup's start until it finishes.
