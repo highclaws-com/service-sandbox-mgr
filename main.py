@@ -61,6 +61,7 @@ from file_config import (
     set_hermes_agent,
     write_profile_api_server_key,
     provision_callback_completed,
+    PROVISION_CALLBACK_MARKER,
 )
 
 # Database Configuration
@@ -258,18 +259,25 @@ def _backup_agent_profiles():
         # No need to stop the gateway: `hermes backup` only reads the agents'
         # data, and it reads each SQLite db with sqlite3.backup(), which gives
         # a clean copy even while the agents write to it.
+        output = _new_backup_path("/worktrees", "agents-profile")
         try:
             docker_service_exec(
                 "sandbox_env", "hermes", "backup",
                 "--prune-older-than", str(HERMES_PROFILES_BACKUP_SESSION_DAYS),
-                "-o", _new_backup_path("/worktrees", "agents-profile"),
+                "-o", output,
                 user="agent",
             )
-        finally:
-            for backup in recent_backups(
-                "agents", recent_k=None,
-            )[HERMES_PROFILES_BACKUP_RETENTION:]:
-                os.remove(os.path.join(DISKS_DIR, backup["name"]))
+        except subprocess.CalledProcessError:
+            # A failed `hermes backup` may still write an incomplete zip under
+            # the normal name; drop it so it never rotates out a good zip.
+            Path(DISKS_DIR, os.path.basename(output)).unlink(missing_ok=True)
+            raise
+
+        # We don't commit any delete if any backup is failed.
+        for backup in recent_backups(
+            "agents", recent_k=None,
+        )[HERMES_PROFILES_BACKUP_RETENTION:]:
+            os.remove(os.path.join(DISKS_DIR, backup["name"]))
 
 
 def _get_disk_usage(disk):
@@ -1684,24 +1692,24 @@ def recent_backups(
     for HTTP requests. Timestamp is the file's modification time in UTC.
     Internal calls pass `recent_k=None` to include all backups for pruning.
     """
-    with _agent_update_lock:
-        pattern = os.path.join(DISKS_DIR, f"{kind}-profile.bkup.*.zip")
-        backups = sorted(
-            (
-                path
-                for path in glob.glob(pattern) if os.path.isfile(path)
-            ),
-            reverse=True,
-        )
-        return [
-            {
-                "name": os.path.basename(path),
-                "timestamp": datetime.fromtimestamp(
-                    os.path.getmtime(path), tz=timezone.utc,
-                ).isoformat(),
-            }
-            for path in backups[:recent_k]
-        ]
+    # No _agent_update_lock: an agent backup holds it for minutes.
+    pattern = os.path.join(DISKS_DIR, f"{kind}-profile.bkup.*.zip")
+    backups = sorted(
+        (
+            path
+            for path in glob.glob(pattern) if os.path.isfile(path)
+        ),
+        reverse=True,
+    )
+    return [
+        {
+            "name": os.path.basename(path),
+            "timestamp": datetime.fromtimestamp(
+                os.path.getmtime(path), tz=timezone.utc,
+            ).isoformat(),
+        }
+        for path in backups[:recent_k]
+    ]
 
 
 @app.put("/api/v1/agents/backup")
@@ -1963,7 +1971,17 @@ def _ready_loopback(agents):
                     for agent in get_hermes_agents()
                 ]
         except Exception as e:
-            print(f"Initial agents backup restore failed; continuing startup: {e}")
+            # Do not send the callback below: its initial agents list holds
+            # only the default agent, so the reload would delete every
+            # restored profile.
+            set_loopback_error(f"agents backup restore failed: {e}")
+            return
+        finally:
+            # This function runs only while the marker is absent, so a marker
+            # now came from the zip: drop it, so a failed restore or callback
+            # makes the next start restore again, and scheduled backups skip
+            # this sandbox instead of replacing the good zips with its state.
+            Path(PROVISION_CALLBACK_MARKER).unlink(missing_ok=True)
 
     jwt = os.environ.get("SANDBOX_JWT")
     jwt_cookie_name = os.environ.get("JWT_COOKIE_NAME")
