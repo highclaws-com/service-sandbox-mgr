@@ -20,17 +20,23 @@ def docker_containers(service=None, *, include_stopped=False, project=None):
     ).stdout.split()
 
 
-def docker_service_exec(service, *args, user=None):
+def docker_service_exec(service, *args, user=None, secrets=None, timeout=None):
+    """Pass secret values through environments rather than command-line arguments."""
     containers = docker_containers(service)
     if not containers:
         raise RuntimeError(f"No running containers found for service {service}")
     command = ["docker", "exec"]
     if user is not None:
         command += ["-u", user]
+    # `docker exec -e NAME` copies NAME from the docker client's environment.
+    for name in secrets or {}:
+        command += ["-e", name]
     try:
         return subprocess.run(
             [*command, containers[0], *args],
             capture_output=True, text=True, check=True,
+            timeout=timeout,
+            env={**os.environ, **secrets} if secrets else None,
         )
     except subprocess.CalledProcessError as exc:
         for output in (exc.stdout, exc.stderr):
@@ -47,6 +53,40 @@ def publish_buzz_profile(profile, name):
     docker_service_exec("sandbox_env", "sh", "-c",
         f'set -a; . {home}/.env; buzz users set-profile --name "$0"',
         name or "Default Assistant", user="agent")
+
+
+# Runs as the agent inside sandbox_env. Secrets arrive only as env vars
+# (BW_CLIENTID, BW_CLIENTSECRET, BW_PASSWORD); the session key is the only stdout.
+# Re-running is safe: it always logs out first (bw only changes server while logged out),
+# so a new account or server never mixes with the previous one.
+_BITWARDEN_LOGIN_SCRIPT = r'''
+set -eu
+mkdir -p "$BITWARDENCLI_APPDATA_DIR"
+chmod 700 "$BITWARDENCLI_APPDATA_DIR"
+bw logout --nointeraction >/dev/null 2>&1 || true
+bw config server "${BW_SERVER_URL:-https://vault.bitwarden.com}" --nointeraction >/dev/null
+bw login --apikey --nointeraction >/dev/null
+bw unlock --passwordenv BW_PASSWORD --raw --nointeraction
+'''
+
+
+def bitwarden_session(appdata: str, key: dict) -> str:
+    proc = docker_service_exec(
+        "sandbox_env",
+        "env", f"BITWARDENCLI_APPDATA_DIR={appdata}",
+        f"BW_SERVER_URL={str(key.get('server_url') or '').strip()}",
+        "sh", "-c", _BITWARDEN_LOGIN_SCRIPT,
+        secrets={
+            "BW_CLIENTID": str(key.get("client_id") or ""),
+            "BW_CLIENTSECRET": str(key.get("client_secret") or ""),
+            "BW_PASSWORD": str(key.get("master_password") or ""),
+        },
+        user="agent", timeout=150,
+    )
+    session = proc.stdout.strip().splitlines()[-1].strip() if proc.stdout.strip() else ""
+    if not session:
+        raise RuntimeError("Bitwarden unlock returned no session key")
+    return session
 
 
 def _get_docker_project():

@@ -30,7 +30,6 @@ from docker_utils import (
     docker_service_exec,
     get_env_image,
     is_docker_service_stopped,
-    publish_buzz_profile,
     recover_stopped_docker_services_on_reboot,
     restart_docker_service,
     restart_supervisor_program,
@@ -45,8 +44,10 @@ from file_config import (
     clear_profile_remnants,
     clear_profile_tombstones,
     reload_profile_configs,
-    reload_hermes_env,
     get_configured_connectors,
+    update_connector_IMs,
+    get_configured_passwords,
+    update_password_managers,
     get_model_proxy_history,
     flush_model_proxy_history,
     get_browser_egress,
@@ -56,7 +57,6 @@ from file_config import (
     update_hermes_timezone,
     get_hermes_timezone,
     get_hermes_agents,
-    get_hermes_agent_name,
     save_and_restore_hermes_config,
     set_hermes_agent,
     write_profile_api_server_key,
@@ -1403,6 +1403,34 @@ def get_modelproxy_history():
     return {"status": "ok", **get_model_proxy_history()}
 
 
+def _reload_connectors(category: str, profiles: list[dict]):
+    print(f"Received reload for {category} connectors: {len(profiles)} profiles")
+    try:
+        for item in profiles:
+            profile = item["profile_id"]
+            if category == "IMs":
+                update_connector_IMs(profile, item["rows"])
+            elif category == "passwords":
+                update_password_managers(profile, item["rows"])
+            else:
+                raise NotImplementedError(f"Unsupported connector category: {category}")
+    except Exception as e:
+        print(f"Failed to update {category} connectors: {e}")
+        raise HTTPException(
+            status_code=500, detail=f"{category} connector update failed: {e}",
+        )
+
+    # A routed profile reads its .env once when the gateway builds it.
+    # Adapters live in the gateway process and read tokens only when (re)built.
+    # Restart the program, not the container: the entrypoint deletes profiles/*
+    # when the provision marker is absent.
+    restart_supervisor_program(
+        "sandbox_env", HERMES_GATEWAY_PROGRAM,
+        config=SANDBOX_CORE_SUPERVISOR_CONF,
+    )
+    return {"status": "ok"}
+
+
 @app.get("/api/v1/connectors")
 def get_connectors(profile: str = Query(default="default")):
     """List a profile's connectors.
@@ -1439,36 +1467,45 @@ def reload_connectors(
     500: config update or restart failed.
     """
     with _agent_update_lock:
-        return _reload_connectors(profiles)
+        return _reload_connectors("IMs", profiles)
 
 
-def _reload_connectors(profiles: list[dict]):
-    print(f"Received reload for connectors: {len(profiles)} profiles")
+@app.get("/api/v1/passwords")
+def get_passwords(profile: str = Query(default="default")):
+    """List the password managers configured for an agent.
 
-    try:
-        for item in profiles:
-            profile = item["profile_id"]
-            for connector in get_configured_connectors(profile):
-                reload_hermes_env(connector["provider"], prefix="# ", profile=profile)
-            for row in item["rows"]:
-                reload_hermes_env(
-                    row["provider"], row.get("auth_method", "token"),
-                    row["key"], profile=profile,
-                )
-                if row["provider"] == "Buzz":
-                    publish_buzz_profile(profile, get_hermes_agent_name(profile))
-    except Exception as e:
-        print(f"Failed to update connector config: {e}")
-        raise HTTPException(status_code=500, detail=f"Config file update failed: {e}")
+    Returns items:array of {provider:string, redacted_key:string}.
+    """
+    return {"items": get_configured_passwords(profile)}
 
-    # Adapters live in the gateway process and read tokens only when (re)built.
-    # Restart the program, not the container: the entrypoint deletes profiles/*
-    # when the provision marker is absent.
-    restart_supervisor_program(
-        "sandbox_env", HERMES_GATEWAY_PROGRAM,
-        config=SANDBOX_CORE_SUPERVISOR_CONF,
-    )
-    return {"status": "ok"}
+
+@app.put("/api/v1/reload/passwords")
+def reload_passwords(
+    profiles: list[dict] = Body(..., json_schema_extra={
+        "items": {"type": "object", "required": ["profile_id", "rows"],
+            "properties": {
+                "profile_id": {"type": "string"},
+                "rows": {"type": "array", "items": {
+                    "type": "object", "required": ["provider", "key"],
+                    "properties": {
+                        "provider": {"type": "string", "enum": ["OnePassword", "Bitwarden"]},
+                        "key": {"type": "object", "additionalProperties": True,
+                            "examples": [{"service_account_token": "ops_..."}]},
+                    },
+                }},
+            }},
+    }),
+):
+    """Replace the password managers of the given agents; restarts the agent gateway.
+
+    1Password: writes OP_SERVICE_ACCOUNT_TOKEN. Bitwarden: logs `bw` in with the
+    API key inside the sandbox, unlocks it, and writes the BW_SESSION it returns.
+
+    Returns status:string.
+    500: login, config update, or restart failed.
+    """
+    with _agent_update_lock:
+        return _reload_connectors("passwords", profiles)
 
 
 @app.get("/api/v1/timezone")
@@ -1823,7 +1860,7 @@ def _restore_agent_profiles(name: str):
     ]
     _update_agents(agents)
     return _reload_connectors(
-        [{"profile_id": agent["id"], "rows": []} for agent in agents]
+        "IMs", [{"profile_id": agent["id"], "rows": []} for agent in agents]
     )
 
 

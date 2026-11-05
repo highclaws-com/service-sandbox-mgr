@@ -10,6 +10,8 @@ import tomlkit
 from contextlib import contextmanager
 from fastapi import HTTPException
 
+from docker_utils import bitwarden_session, publish_buzz_profile
+
 AGENT_UID = int(os.environ.get("AGENT_UID", "1000"))
 AGENT_GID = int(os.environ.get("AGENT_GID", "1000"))
 HOST_SECRETS_DIR = os.environ.get("HOST_SECRETS_DIR", "/host_secrets")
@@ -487,138 +489,46 @@ def reload_profile_configs(profile_models: list[tuple[str, dict]]):
         _reload_hermes_yaml(model_id, virtual_key_name, provider=provider, profile=profile)
 
 
-def reload_hermes_env(
-    provider: str,
-    auth_method: str = "token",
-    key: dict = {},
-    prefix: str = "",
-    profile: str = "default",
-):
-    env_path = _get_hermes_path(profile, ".env")
+def _read_hermes_env(profile: str) -> list[str]:
     try:
-        with open(env_path, "r") as f:
-            lines = f.readlines()
+        with open(_get_hermes_path(profile, ".env"), "r") as f:
+            return f.readlines()
     except FileNotFoundError:
-        lines = []
+        return []
 
-    if provider == "Discord":
-        env = {
-            "DISCORD_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
-            "DISCORD_BOT_TOKEN": key.get("bot_token", ""),
-            "DISCORD_ALLOWED_USERS": key.get("allowed_users", ""),
-            "DISCORD_HOME_CHANNEL": key.get("home_channel", ""),
-            "DISCORD_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Home",
-            "DISCORD_ALLOWED_CHANNELS": key.get("allowed_channels", ""),
-            "DISCORD_ALLOWED_ROLES": key.get("allowed_roles", ""),
-        }
-    elif provider == "NaoNao":
-        env = {
-            "NAONAO_BOT_TOKEN": key.get("bot_token", ""),
-            "NAONAO_API_BASE": "https://www.naonaoai.com",
-            "NAONAO_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
-            "NAONAO_ALLOWED_USERS": key.get("allowed_users", ""),
-        }
-    elif provider == "Telegram":
-        allowed_users = key.get("allowed_users", "")
-        env = {
-            "TELEGRAM_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
-            "TELEGRAM_BOT_TOKEN": key.get("bot_token", ""),
-            "TELEGRAM_ALLOWED_USERS": allowed_users,
-            "TELEGRAM_HOME_CHANNEL": key.get("home_channel", "") or allowed_users,
-            "TELEGRAM_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Home",
-        }
-    elif provider == "Slack":
-        env = {
-            "SLACK_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
-            "SLACK_BOT_TOKEN": key.get("bot_token", ""),
-            "SLACK_APP_TOKEN": key.get("app_token", ""),
-            "SLACK_ALLOWED_USERS": key.get("allowed_users", ""),
-            "SLACK_HOME_CHANNEL": key.get("home_channel", ""),
-            "SLACK_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Home",
-        }
-    elif provider == "Feishu":
-        env = {
-            "FEISHU_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
-            "FEISHU_CONNECTION_MODE": "websocket",
-            "FEISHU_APP_ID": key.get("app_id", ""),
-            "FEISHU_APP_SECRET": key.get("app_secret", ""),
-            "FEISHU_DOMAIN": key.get("domain", "feishu"),
-            "FEISHU_ALLOWED_USERS": key.get("allowed_users", ""),
-            "FEISHU_HOME_CHANNEL": key.get("home_channel", ""),
-        }
-    elif provider == "Line":
-        env = {
-            "LINE_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
-            "LINE_CHANNEL_ACCESS_TOKEN": key.get("channel_access_token", ""),
-            "LINE_CHANNEL_SECRET": key.get("channel_secret", ""),
-            "LINE_ALLOWED_USERS": key.get("allowed_users", ""),
-            "LINE_PUBLIC_URL": key.get("public_url", ""),
-            "LINE_HOME_CHANNEL": key.get("home_channel", ""),
-        }
-    elif provider == "Photon":
-        env = {
-            "PHOTON_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
-            "PHOTON_PROJECT_ID": key.get("project_id", ""),
-            "PHOTON_PROJECT_SECRET": key.get("project_secret", ""),
-            "PHOTON_ALLOWED_USERS": key.get("allowed_users", ""),
-            "PHOTON_HOME_CHANNEL": key.get("home_channel", ""),
-            "PHOTON_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Home",
-        }
-    elif provider == "Weixin":
-        env = {
-            "WEIXIN_ACCOUNT_ID": key.get("account_id", ""),
-            "WEIXIN_TOKEN": key.get("token", ""),
-            "WEIXIN_BASE_URL": key.get("base_url", ""),
-            "WEIXIN_CDN_BASE_URL": key.get("cdn_base_url", ""),
-            "WEIXIN_DM_POLICY": key.get("dm_policy", "open"),
-            "WEIXIN_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
-            "WEIXIN_ALLOWED_USERS": key.get("allowed_users", ""),
-            "WEIXIN_GROUP_POLICY": key.get("group_policy", ""),
-            "WEIXIN_GROUP_ALLOWED_USERS": key.get("group_allowed_users", ""),
-            "WEIXIN_HOME_CHANNEL": key.get("home_channel", ""),
-        }
-    elif provider == "Buzz":
-        # Empty BUZZ_CHANNELS watches every channel the identity joined;
-        # empty BUZZ_HOME_CHANNEL defaults to the first explicit BUZZ_CHANNELS entry.
-        env = {
-            "BUZZ_RELAY_URL": key.get("relay_url", ""),
-            "BUZZ_PRIVATE_KEY": key.get("private_key", ""),
-            "BUZZ_CHANNELS": key.get("watched_channels", ""),
-            "BUZZ_HOME_CHANNEL": key.get("home_channel", ""),
-            "BUZZ_ALLOWED_USERS": key.get("allowed_users", ""),
-            "BUZZ_ALLOW_ALL_USERS": key.get("allow_all_users", "false"),
-        }
-    else:
-        raise NotImplementedError(f"provider '{provider}' not implemented yet.")
 
-    # Connector access is platform-scoped; the profile-wide gate stays closed.
-    env["GATEWAY_ALLOW_ALL_USERS"] = "false"
+def write_hermes_env(profile, new_env, remove_keys):
+    lines = list(filter(
+        lambda line: line.partition("=")[0].strip().lstrip("# ") not in remove_keys,
+        _read_hermes_env(profile),
+    ))
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    lines.extend(f"{name}={value}\n" for name, value in new_env.items())
 
-    env_keys = set(env.keys())
-    filtered_lines = []
-    for line in lines:
-        should_remove = False
-        for env_key in env_keys:
-            if f"{env_key}=" in line:
-                should_remove = True
-                break
-        if not should_remove:
-            filtered_lines.append(line)
-    lines = filtered_lines
-    lines.extend(f"{prefix}{env_key}={value}\n" for env_key, value in env.items())
-
-    with open(env_path, "w") as f:
+    with open(_get_hermes_path(profile, ".env"), "w") as f:
         ensure_agent_owned(f.fileno())
         f.writelines(lines)
 
 
+def get_configured_providers(profile, envkey2provider):
+    connectors = {}
+    for line in _read_hermes_env(profile):
+        name, separator, value = line.partition("=")
+        provider = envkey2provider.get(name.strip())
+        if not separator or provider is None:
+            continue
+        value = value.strip().strip("\"'")
+        if value:
+            connectors[provider] = {
+                "provider": provider,
+                "redacted_key": f"{value[:4]}…{value[-4:]}" if len(value) > 8 else value,
+            }
+    return list(connectors.values())
+
+
 def get_configured_connectors(profile: str = "default") -> list[dict]:
-    try:
-        with open(_get_hermes_path(profile, ".env"), "r") as f:
-            lines = f.readlines()
-    except FileNotFoundError:
-        lines = []
-    envkey2provider = {
+    return get_configured_providers(profile, {
         "DISCORD_BOT_TOKEN": "Discord",
         "NAONAO_BOT_TOKEN": "NaoNao",
         "TELEGRAM_BOT_TOKEN": "Telegram",
@@ -628,20 +538,144 @@ def get_configured_connectors(profile: str = "default") -> list[dict]:
         "WEIXIN_TOKEN": "Weixin",
         "PHOTON_PROJECT_ID": "Photon",
         "BUZZ_PRIVATE_KEY": "Buzz",
-    }
-    connectors = {}
-    for line in lines:
-        name, separator, value = line.partition("=")
-        provider = envkey2provider.get(name.strip())
-        if not separator or provider is None:
-            continue
-        value = value.strip().strip("\"'")
-        redacted_key = f"{value[:4]}…{value[-4:]}" if len(value) > 8 else value
-        connectors[provider] = {
-            "provider": provider,
-            "redacted_key": redacted_key,
-        }
-    return list(connectors.values())
+    })
+
+
+def update_connector_IMs(profile: str, rows: list[dict]):
+    """Replace the profile's IM connectors and write their .env keys."""
+    # Configured IMs missing from rows are only removed; key=None marks them.
+    old_rows = [{"provider": c["provider"], "key": None} for c in get_configured_connectors(profile)]
+    # Connector access is platform-scoped; the profile-wide gate stays closed.
+    env = {"GATEWAY_ALLOW_ALL_USERS": "false"}
+    remove_keys = {"GATEWAY_ALLOW_ALL_USERS"}
+    for row in old_rows + rows:
+        key = row["key"] or {}
+        if row["provider"] == "Discord":
+            provider_env = {
+                "DISCORD_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
+                "DISCORD_BOT_TOKEN": key.get("bot_token", ""),
+                "DISCORD_ALLOWED_USERS": key.get("allowed_users", ""),
+                "DISCORD_HOME_CHANNEL": key.get("home_channel", ""),
+                "DISCORD_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Home",
+                "DISCORD_ALLOWED_CHANNELS": key.get("allowed_channels", ""),
+                "DISCORD_ALLOWED_ROLES": key.get("allowed_roles", ""),
+            }
+        elif row["provider"] == "NaoNao":
+            provider_env = {
+                "NAONAO_BOT_TOKEN": key.get("bot_token", ""),
+                "NAONAO_API_BASE": "https://www.naonaoai.com",
+                "NAONAO_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
+                "NAONAO_ALLOWED_USERS": key.get("allowed_users", ""),
+            }
+        elif row["provider"] == "Telegram":
+            allowed_users = key.get("allowed_users", "")
+            provider_env = {
+                "TELEGRAM_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
+                "TELEGRAM_BOT_TOKEN": key.get("bot_token", ""),
+                "TELEGRAM_ALLOWED_USERS": allowed_users,
+                "TELEGRAM_HOME_CHANNEL": key.get("home_channel", "") or allowed_users,
+                "TELEGRAM_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Home",
+            }
+        elif row["provider"] == "Slack":
+            provider_env = {
+                "SLACK_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
+                "SLACK_BOT_TOKEN": key.get("bot_token", ""),
+                "SLACK_APP_TOKEN": key.get("app_token", ""),
+                "SLACK_ALLOWED_USERS": key.get("allowed_users", ""),
+                "SLACK_HOME_CHANNEL": key.get("home_channel", ""),
+                "SLACK_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Home",
+            }
+        elif row["provider"] == "Feishu":
+            provider_env = {
+                "FEISHU_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
+                "FEISHU_CONNECTION_MODE": "websocket",
+                "FEISHU_APP_ID": key.get("app_id", ""),
+                "FEISHU_APP_SECRET": key.get("app_secret", ""),
+                "FEISHU_DOMAIN": key.get("domain", "feishu"),
+                "FEISHU_ALLOWED_USERS": key.get("allowed_users", ""),
+                "FEISHU_HOME_CHANNEL": key.get("home_channel", ""),
+            }
+        elif row["provider"] == "Line":
+            provider_env = {
+                "LINE_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
+                "LINE_CHANNEL_ACCESS_TOKEN": key.get("channel_access_token", ""),
+                "LINE_CHANNEL_SECRET": key.get("channel_secret", ""),
+                "LINE_ALLOWED_USERS": key.get("allowed_users", ""),
+                "LINE_PUBLIC_URL": key.get("public_url", ""),
+                "LINE_HOME_CHANNEL": key.get("home_channel", ""),
+            }
+        elif row["provider"] == "Photon":
+            provider_env = {
+                "PHOTON_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
+                "PHOTON_PROJECT_ID": key.get("project_id", ""),
+                "PHOTON_PROJECT_SECRET": key.get("project_secret", ""),
+                "PHOTON_ALLOWED_USERS": key.get("allowed_users", ""),
+                "PHOTON_HOME_CHANNEL": key.get("home_channel", ""),
+                "PHOTON_HOME_CHANNEL_NAME": key.get("home_channel_name", "") or "Home",
+            }
+        elif row["provider"] == "Weixin":
+            provider_env = {
+                "WEIXIN_ACCOUNT_ID": key.get("account_id", ""),
+                "WEIXIN_TOKEN": key.get("token", ""),
+                "WEIXIN_BASE_URL": key.get("base_url", ""),
+                "WEIXIN_CDN_BASE_URL": key.get("cdn_base_url", ""),
+                "WEIXIN_DM_POLICY": key.get("dm_policy", "open"),
+                "WEIXIN_ALLOW_ALL_USERS": key.get("allow_all_users", "true"),
+                "WEIXIN_ALLOWED_USERS": key.get("allowed_users", ""),
+                "WEIXIN_GROUP_POLICY": key.get("group_policy", ""),
+                "WEIXIN_GROUP_ALLOWED_USERS": key.get("group_allowed_users", ""),
+                "WEIXIN_HOME_CHANNEL": key.get("home_channel", ""),
+            }
+        elif row["provider"] == "Buzz":
+            # Empty BUZZ_CHANNELS watches every channel the identity joined;
+            # empty BUZZ_HOME_CHANNEL defaults to the first explicit BUZZ_CHANNELS entry.
+            provider_env = {
+                "BUZZ_RELAY_URL": key.get("relay_url", ""),
+                "BUZZ_PRIVATE_KEY": key.get("private_key", ""),
+                "BUZZ_CHANNELS": key.get("watched_channels", ""),
+                "BUZZ_HOME_CHANNEL": key.get("home_channel", ""),
+                "BUZZ_ALLOWED_USERS": key.get("allowed_users", ""),
+                "BUZZ_ALLOW_ALL_USERS": key.get("allow_all_users", "false"),
+            }
+        else:
+            raise NotImplementedError(f"provider '{row['provider']}' not implemented yet.")
+        remove_keys.update(provider_env)
+        if row["key"] is not None:
+            env.update(provider_env)
+    write_hermes_env(profile, env, remove_keys)
+    if any(row["provider"] == "Buzz" for row in rows):
+        publish_buzz_profile(profile, get_hermes_agent_name(profile))
+
+
+def get_configured_passwords(profile: str = "default") -> list[dict]:
+    return get_configured_providers(profile, {
+        "OP_SERVICE_ACCOUNT_TOKEN": "OnePassword",
+        "BW_SESSION": "Bitwarden",
+    })
+
+
+def update_password_managers(profile: str, rows: list[dict]):
+    """Log in to the selected password managers and write the profile's .env keys."""
+    env = {}
+    for row in rows:
+        key = row.get("key") or {}
+        if row["provider"] == "OnePassword":
+            env["OP_SERVICE_ACCOUNT_TOKEN"] = str(key.get("service_account_token") or "")
+        elif row["provider"] == "Bitwarden":
+            # Container path of the profile's bw state, on the persistent hermes volume.
+            home = "/home/agent/.hermes"
+            if profile != "default":
+                home += f"/profiles/{profile}"
+            env["BITWARDENCLI_APPDATA_DIR"] = f"{home}/bitwarden"
+            env["BW_SESSION"] = bitwarden_session(env["BITWARDENCLI_APPDATA_DIR"], key)
+        else:
+            raise NotImplementedError(f"provider '{row['provider']}' not implemented yet.")
+    # Remove every password-manager key first, so unbinding Bitwarden also drops its stale BW_SESSION.
+    write_hermes_env(profile, env, (
+        "OP_SERVICE_ACCOUNT_TOKEN",
+        "BW_SESSION",
+        "BITWARDENCLI_APPDATA_DIR",
+    ))
 
 
 # Timezone is shared by every agent in the sandbox.
