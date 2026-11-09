@@ -1,5 +1,3 @@
-import base64
-import hashlib
 import os
 import re
 import uuid
@@ -987,22 +985,16 @@ def _write_reverse_ssh_keys(rotate_client_key=False):
 
 @app.get("/api/v1/ssh/key")
 def get_ssh_key():
-    """The `hc reverse-ssh --key` value: <fingerprint>.<base64>.
-    Fingerprint: first 12 SHA-256 hex characters of the client private key text.
-    Base64 payload:
-    {"key": <client private key>, "host_key": <tunnel sshd public key>}."""
+    """Return the client private key and tunnel server public host key as JSON."""
     private_key = (REVERSE_SSH_DIR / "client_key").read_text()
-    fingerprint = hashlib.sha256(private_key.encode()).hexdigest()[:12]
     host_key = (REVERSE_SSH_DIR / "host_key.pub").read_text().strip()
-    payload = json.dumps({"key": private_key, "host_key": host_key})
-    encoded = base64.b64encode(payload.encode()).decode()
-    return {"status": "ok", "key": f"{fingerprint}.{encoded}"}
+    return {"status": "ok", "key": {"key": private_key, "host_key": host_key}}
 
 
 @app.post("/api/v1/ssh/key")
 def rotate_ssh_key():
     """Rotate the reverse tunnel key and drop any active tunnel sessions.
-    Returns status:string, key:string.
+    Returns the client private key and tunnel server public host key as JSON.
     """
     _write_reverse_ssh_keys(rotate_client_key=True)
     # Kill tunnel sessions, which leave sshd's process group.
