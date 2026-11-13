@@ -40,7 +40,10 @@ MODEL_PROXY_HISTORY_SCHEMA = {
     "input_tokens": 0,
     "output_tokens": 0,
 }
-CODEX_PATH = os.path.join(HOST_SECRETS_DIR, "codex.json")
+OAUTH_TOKEN_PATHS = {
+    "oauth_codex": os.path.join(HOST_SECRETS_DIR, "codex.json"),
+    "oauth_xai": os.path.join(HOST_SECRETS_DIR, "xai.json"),
+}
 HERMES_PROFILES_DIR = os.path.join(HERMES_DIR, "profiles")
 HERMES_PROFILE_STAGING_DIR = os.path.join(HERMES_DIR, "profile-staging")
 PROFILE_NAME_REGEX = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -287,11 +290,9 @@ def update_hermes_persona_prompt(prompt: str, profile: str = "default") -> dict:
     }
 
 
-def _reload_model_oauth_codex(key_obj: dict):
-    # Clawshell uses one shared Codex credential file, so OAuth Codex accounts
-    # cannot be isolated per profile; the last configured account takes effect.
-    # This is acceptable for now because OAuth Codex has very limited use here.
-    with open(CODEX_PATH, "w") as f:
+def _reload_model_oauth(auth_method: str, key_obj: dict):
+    # One OAuth login per provider shared by all profiles, as in Hermes.
+    with open(OAUTH_TOKEN_PATHS[auth_method], "w") as f:
         json.dump(key_obj, f, indent=2)
 
 
@@ -318,7 +319,7 @@ def _rebuild_profile_model_proxy_keys(profile_models: list[tuple[str, dict]]):
 
     profile_blocks = []
     for profile, model in profile_models:
-        if model is None or model.get("auth_method", "token") == "oauth_codex":
+        if model is None or model.get("auth_method", "token") in OAUTH_TOKEN_PATHS:
             continue
 
         upstream_overwrite = model.get("upstream_overwrite")
@@ -480,9 +481,9 @@ def reload_profile_configs(profile_models: list[tuple[str, dict]]):
         model_id = model["model_id"]
         auth_method = model.get("auth_method", "token")
         key_obj = model["key"]
-        if auth_method == "oauth_codex":
+        if auth_method in OAUTH_TOKEN_PATHS:
             virtual_key_name = f"vk-{provider}"
-            _reload_model_oauth_codex(key_obj)
+            _reload_model_oauth(auth_method, key_obj)
         else:
             virtual_key_name = f"vk-profile-{profile}"
 
