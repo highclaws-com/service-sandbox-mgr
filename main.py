@@ -199,11 +199,17 @@ HERMES_PROFILES_BACKUP_RETENTION = 3
 HERMES_PROFILES_BACKUP_SESSION_DAYS = 90
 # Seconds a backup request waits before answering 202 while the backup keeps
 # running; the UI then shows "backup in progress, refresh later": 10s -> 10.
-HERMES_PROFILES_BACKUP_WAIT_SECONDS = 10
-# Runs agent profile backups in the background, without a time limit.
-agent_backup_executor = ThreadPoolExecutor(max_workers=1)
-# Held from an agent profile backup's start until it finishes.
-agent_backup_lock = threading.Lock()
+BACKUP_REPLY_WAIT_SECONDS = 10
+# Runs profile backups in the background, without a time limit.
+backup_executors = {
+    kind: ThreadPoolExecutor(max_workers=1) for kind in ("agents", "browser")
+}
+# Held from a profile backup's start until it finishes.
+backup_locks = {kind: threading.Lock() for kind in ("agents", "browser")}
+# A browser backup zip being written is named with this prefix:
+# browser-profile.bkup.20261116-134427.zip ->
+# .partial-browser-profile.bkup.20261116-134427.zip
+PARTIAL_BACKUP_PREFIX = ".partial-"
 
 JFS_INFO_TIMEOUT_SECONDS = 10
 USAGE_REFRESH_POLL_SECONDS = 2
@@ -559,6 +565,11 @@ def _monitor_disk_activity():
 async def lifespan(app: FastAPI):
     _init_db()
     recover_stopped_docker_services_on_reboot(shutdown_event)
+
+    # A kill mid-backup skips the `finally` in _backup_browser_profile, leaving a
+    # hidden partial zip that wastes disk space, so we clean up here.
+    for partial in glob.glob(os.path.join(DISKS_DIR, PARTIAL_BACKUP_PREFIX + "*")):
+        Path(partial).unlink(missing_ok=True)
 
     # Guacamole starts closed; the user turns it on from the console.
     restart_docker_service("guacamole", stop_only=True)
@@ -1687,41 +1698,45 @@ def recent_backups(
     ]
 
 
+def _run_backup(kind: Literal["agents", "browser"], backup_func, *args):
+    if not backup_locks[kind].acquire(blocking=False):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"A previous {kind} backup is still running. Check "
+                "/worktrees for the new zip later."
+            ),
+        )
+
+    future = backup_executors[kind].submit(backup_func, *args)
+    future.add_done_callback(lambda _: backup_locks[kind].release())
+
+    try:
+        # Waits until the backup finishes or the wait time passes, whichever
+        # comes first.
+        future.result(timeout=BACKUP_REPLY_WAIT_SECONDS)
+    except TimeoutError:
+        return JSONResponse(status_code=202, content={
+            "status": "timeout",
+            "detail": (
+                f"The {kind} backup is taking longer than expected and is "
+                "still running. Check /worktrees for the new zip later."
+            ),
+        })
+    return {"status": "ok"}
+
+
 @app.put("/api/v1/agents/backup")
 def backup_agent_profiles():
     """Back up all agent profiles to a zip in the worktrees root, and delete
     older agent backups so that only the newest 3 remain.
 
     Returns status:string. 202: the backup is still running after
-    HERMES_PROFILES_BACKUP_WAIT_SECONDS; it continues, so check /worktrees
-    for the new zip later.
-    409: a previous backup is still running.
+    BACKUP_REPLY_WAIT_SECONDS; it continues, so check /worktrees for the new
+    zip later.
+    409: a previous agent backup is still running.
     """
-    if not agent_backup_lock.acquire(blocking=False):
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "A previous agent backup is still running. Check "
-                "/worktrees for the new zip later."
-            ),
-        )
-
-    future = agent_backup_executor.submit(_backup_agent_profiles)
-    future.add_done_callback(lambda _: agent_backup_lock.release())
-
-    try:
-        # Waits until the backup finishes or the wait time passes, whichever
-        # comes first.
-        future.result(timeout=HERMES_PROFILES_BACKUP_WAIT_SECONDS)
-    except TimeoutError:
-        return JSONResponse(status_code=202, content={
-            "status": "timeout",
-            "detail": (
-                "The agent backup is taking longer than expected and is "
-                "still running. Check /worktrees for the new zip later."
-            ),
-        })
-    return {"status": "ok"}
+    return _run_backup("agents", _backup_agent_profiles)
 
 
 @app.get("/api/v1/agents/auto-backup")
@@ -1802,6 +1817,33 @@ def _restore_agent_profiles(name: str):
     )
 
 
+def _backup_browser_profile(retention: int):
+    backup = _new_backup_path(DISKS_DIR, "browser-profile")
+    # Zipping can take minutes. If a partial zip is listed, deleting the
+    # sandbox counts it as the latest backup, and the new sandbox restores a
+    # broken zip. So write to a temporary name first.
+    partial_path = os.path.join(
+        DISKS_DIR, PARTIAL_BACKUP_PREFIX + os.path.basename(backup),
+    )
+    with _agent_update_lock:
+        running = bool(docker_containers("web_browser"))
+        if running:
+            # Stop the container, not just Chromium, so autoheal cannot restart it.
+            stop_browser()
+        try:
+            shutil.make_archive(
+                partial_path.removesuffix(".zip"), "zip", BROWSER_PROFILE_DIR,
+            )
+            ensure_agent_owned(partial_path)
+            os.replace(partial_path, backup)
+        finally:
+            Path(partial_path).unlink(missing_ok=True)
+            if running:
+                start_browser()
+        for backup in recent_backups("browser", recent_k=None)[retention:]:
+            os.remove(os.path.join(DISKS_DIR, backup["name"]))
+
+
 @app.put("/api/v1/browser/backup")
 def backup_browser_profile(retention: int = Body(3, embed=True, ge=1)):
     """Back up the browser profile to a zip in the worktrees root, and delete
@@ -1809,23 +1851,12 @@ def backup_browser_profile(retention: int = Body(3, embed=True, ge=1)):
 
     A running browser is stopped while the backup runs and started again
     afterwards; a stopped browser stays stopped.
-    Returns status:string.
+    Returns status:string. 202: the backup is still running after
+    BACKUP_REPLY_WAIT_SECONDS; it continues, so check /worktrees for the new
+    zip later.
+    409: a previous browser backup is still running.
     """
-    backup = _new_backup_path(DISKS_DIR, "browser-profile")
-    with _agent_update_lock:
-        running = bool(docker_containers("web_browser"))
-        if running:
-            # Stop the container, not just Chromium, so autoheal cannot restart it.
-            stop_browser()
-        try:
-            shutil.make_archive(backup.removesuffix(".zip"), "zip", BROWSER_PROFILE_DIR)
-            ensure_agent_owned(backup)
-        finally:
-            if running:
-                start_browser()
-        for backup in recent_backups("browser", recent_k=None)[retention:]:
-            os.remove(os.path.join(DISKS_DIR, backup["name"]))
-    return {"status": "ok"}
+    return _run_backup("browser", _backup_browser_profile, retention)
 
 
 @app.put("/api/v1/browser/restore")
