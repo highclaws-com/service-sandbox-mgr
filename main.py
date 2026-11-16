@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse
 import psycopg
 from psycopg import sql
 
+import reverse_tunnel
 from docker_utils import (
     docker_containers,
     docker_service_exec,
@@ -159,9 +160,6 @@ MAX_SANDBOX_AGENTS = int(os.environ["MAX_SANDBOX_AGENTS"])
 
 # Rsync
 RSYNC_SECRETS_FILE = os.environ["RSYNC_SECRETS_FILE"]
-
-# Reverse SSH keys: host_key, client_key and authorized_keys.
-REVERSE_SSH_DIR = Path(os.environ["REVERSE_SSH_DIR"])
 
 # Browser
 BROWSER_HOST = os.environ.get("BROWSER_HOST", "web_browser")
@@ -603,6 +601,7 @@ app = FastAPI(
     openapi_url="/openapi.json",
     lifespan=lifespan,
 )
+app.include_router(reverse_tunnel.router)
 
 
 @app.get("/api/v1/ready")
@@ -677,7 +676,7 @@ def get_overview():
         overview["guacamole"] = {"status": "ok"}
 
     try:
-        overview["reverse_ssh"] = get_ssh_status()
+        overview["reverse_ssh"] = reverse_tunnel.list_ssh_clients()
     except Exception as e:
         overview["reverse_ssh"] = {"status": "error", "detail": str(e)}
 
@@ -963,59 +962,6 @@ def rotate_rsync_token():
         return {"status": "ok", "token": new_token}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-
-
-def _write_reverse_ssh_keys(rotate_client_key=False):
-    """Create missing host_key and client_key, then write authorized_keys.
-    rotate_client_key=True replaces client_key; sshd reads authorized_keys
-    on each login."""
-    if rotate_client_key:
-        (REVERSE_SSH_DIR / "client_key").unlink()
-    for name in ("host_key", "client_key"):
-        key_path = REVERSE_SSH_DIR / name
-        if not key_path.exists():
-            subprocess.run(
-                ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key_path],
-                check=True,
-            )
-    (REVERSE_SSH_DIR / "authorized_keys").write_text(
-        (REVERSE_SSH_DIR / "client_key.pub").read_text()
-    )
-
-
-@app.get("/api/v1/ssh/key")
-def get_ssh_key():
-    """Return the client private key and tunnel server public host key as JSON."""
-    private_key = (REVERSE_SSH_DIR / "client_key").read_text()
-    host_key = (REVERSE_SSH_DIR / "host_key.pub").read_text().strip()
-    return {"status": "ok", "key": {"key": private_key, "host_key": host_key}}
-
-
-@app.post("/api/v1/ssh/key")
-def rotate_ssh_key():
-    """Rotate the reverse tunnel key and drop any active tunnel sessions.
-    Returns the client private key and tunnel server public host key as JSON.
-    """
-    _write_reverse_ssh_keys(rotate_client_key=True)
-    # Kill tunnel sessions, which leave sshd's process group.
-    # pkill returns 1 when there are no matching sessions.
-    docker_service_exec(
-        "sandbox_env", "sh", "-c",
-        'pkill -KILL -u tunnel || test "$?" -eq 1',
-        user="root",
-    )
-    return get_ssh_key()
-
-
-@app.get("/api/v1/ssh/status")
-def get_ssh_status():
-    """Whether a reverse tunnel is up, i.e. 127.0.0.1:2222 in sandbox_env is
-    listening. Returns status:string, connected:boolean.
-    """
-    listening = docker_service_exec(
-        "sandbox_env", "ss", "-Htln", "src", "127.0.0.1:2222",
-    ).stdout
-    return {"status": "ok", "connected": bool(listening.strip())}
 
 
 @app.get("/api/v1/browser/tabs")
@@ -2129,7 +2075,7 @@ def _init_tutorial_disk(locale):
 if __name__ == "__main__":
     assert _check_jfs_mounted()
     _init_disks()
-    _write_reverse_ssh_keys()
+    reverse_tunnel.init()
 
     init_locale = os.environ.get("SANDBOX_INIT_LOCALE")
     _init_tutorial_disk(init_locale)
