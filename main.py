@@ -187,6 +187,8 @@ longrun_process = None
 
 # Records whether the provision callback failed in the current process and why.
 provision_callback_error = None
+# The initial backup restore and provision callback, while it runs.
+ready_loopback_thread = None
 search_status = None
 
 # Seconds between scheduled agent profile backups: 3h -> 10800.
@@ -228,6 +230,10 @@ HERMES_GATEWAY_PROGRAM = "hermes-gateway"
 def _get_provision_callback_status():
     if provision_callback_error:
         return {"status": "error", "detail": provision_callback_error}
+    # The agents backup zip carries the completion marker, so it shows up
+    # mid-restore; the thread tells whether the restore is still running.
+    if ready_loopback_thread and ready_loopback_thread.is_alive():
+        return {"status": "in_progress"}
     if provision_callback_completed():
         # so this may be a rebooted state
         return {"status": "completed"}
@@ -2132,10 +2138,11 @@ if __name__ == "__main__":
         # Do not run this synchronously: _ready_loopback() waits for Uvicorn's
         # /ready endpoint before notifying the control plane, whose reload job
         # calls back into this manager's /api/v1/reload/agents endpoint.
-        threading.Thread(
+        ready_loopback_thread = threading.Thread(
             target=_ready_loopback,
             args=(_get_initial_agents(),),
             daemon=True
-        ).start()
+        )
+        ready_loopback_thread.start()
 
     uvicorn.run(app, host="0.0.0.0", port=8000)
