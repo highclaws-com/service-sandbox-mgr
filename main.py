@@ -987,8 +987,8 @@ def get_browser_tabs():
     """Read browser tabs. Returns status:string, tab_count:integer, top_tabs:array.
 
     Each tab has id:string, title:string, url:string, faviconUrl:string.
-    faviconUrl is 'cache:<url>' once the icon is downloaded inside the sandbox
-    (load it from /web-browser/api/favicon?url=<url>), else the original url.
+    faviconUrl is 'cache:<url>' for an icon downloaded inside the sandbox
+    (load it from /web-browser/api/favicon?url=<url>).
     500: browser is unreachable.
     """
     try:
