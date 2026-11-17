@@ -165,6 +165,7 @@ RSYNC_SECRETS_FILE = os.environ["RSYNC_SECRETS_FILE"]
 BROWSER_HOST = os.environ.get("BROWSER_HOST", "web_browser")
 BROWSER_PORT = os.environ.get("BROWSER_PORT", "9223")
 BROWSER_CDP_URL = f"http://{BROWSER_HOST}:{BROWSER_PORT}"
+BROWSER_UI_API_BASE_URL = os.environ.get("BROWSER_UI_API_BASE_URL").rstrip("/")
 MAX_FAVICONS = int(os.environ.get("MAX_FAVICONS", "6"))
 BROWSER_EGRESS_WG_IP = os.environ.get("BROWSER_EGRESS_WG_IP", "")
 BROWSER_PROFILE_DIR = os.environ["BROWSER_PROFILE_DIR"]
@@ -986,13 +987,14 @@ def get_browser_tabs():
     """Read browser tabs. Returns status:string, tab_count:integer, top_tabs:array.
 
     Each tab has id:string, title:string, url:string, faviconUrl:string.
+    faviconUrl is the icon downloaded inside the sandbox, e.g.
+    "data:image/x-icon;base64,AAABAA...", or "" while it is downloading.
     500: browser is unreachable.
     """
     try:
-        req = urllib.request.Request(
-            f"{BROWSER_CDP_URL}/json/list", headers={"Host": "localhost"}
-        )
-        with urllib.request.urlopen(req, timeout=3) as response:
+        with urllib.request.urlopen(
+            f"{BROWSER_UI_API_BASE_URL}/api/tabs", timeout=10
+        ) as response:
             data = json.loads(response.read().decode())
 
         tabs = [
