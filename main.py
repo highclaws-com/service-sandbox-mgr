@@ -1002,7 +1002,7 @@ def get_browser_tabs():
         top_tabs = []
         for t in tabs:
             favicon_url = t.get("faviconUrl")
-            if favicon_url and len(top_tabs) <= MAX_FAVICONS:
+            if favicon_url and len(top_tabs) < MAX_FAVICONS:
                 tab_info = {
                     "id": t.get("id"),
                     "title": t.get("title", ""),
