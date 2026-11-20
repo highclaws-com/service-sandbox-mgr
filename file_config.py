@@ -17,8 +17,6 @@ AGENT_GID = int(os.environ.get("AGENT_GID", "1000"))
 HOST_SECRETS_DIR = os.environ.get("HOST_SECRETS_DIR", "/host_secrets")
 CLAWSHELL_CONFIG_PATH = "/host_config/clawshell.toml"
 HERMES_DIR = "/host_config/hermes"
-MODEL_PROXY_STATS_FILE = os.environ.get("MODEL_PROXY_STATS_FILE", "/mnt/clawshell/stats.json")
-MODEL_PROXY_HISTORY_FILE = os.environ.get("MODEL_PROXY_HISTORY_FILE", "/mnt/clawshell/history.json")
 
 # Records whether the provision callback has ever completed successfully.
 PROVISION_CALLBACK_MARKER = os.environ.get(
@@ -36,10 +34,6 @@ BROWSER_EGRESS_CONFIG_FILE = os.environ.get(
 BROWSER_TIMEZONE_CONFIG_FILE = os.environ.get(
     "BROWSER_TIMEZONE_CONFIG_FILE", "/mnt/browser_egress/timezone"
 )
-MODEL_PROXY_HISTORY_SCHEMA = {
-    "input_tokens": 0,
-    "output_tokens": 0,
-}
 OAUTH_TOKEN_PATHS = {
     "oauth_codex": os.path.join(HOST_SECRETS_DIR, "codex.json"),
     "oauth_xai": os.path.join(HOST_SECRETS_DIR, "xai.json"),
@@ -352,51 +346,6 @@ def _rebuild_profile_model_proxy_keys(profile_models: list[tuple[str, dict]]):
 
     with open(CLAWSHELL_CONFIG_PATH, "w") as f:
         f.write(content)
-
-
-def _get_model_proxy_stats():
-    stats = {
-        "requests_total": 0,
-        "prompt_tokens_total": 0,
-        "completion_tokens_total": 0,
-    }
-    if os.path.exists(MODEL_PROXY_STATS_FILE):
-        with open(MODEL_PROXY_STATS_FILE, "r") as f:
-            stats = json.load(f)
-    return stats
-
-
-def get_model_proxy_history():
-    stats = _get_model_proxy_stats()
-    history = MODEL_PROXY_HISTORY_SCHEMA.copy()
-    if os.path.exists(MODEL_PROXY_HISTORY_FILE):
-        try:
-            with open(MODEL_PROXY_HISTORY_FILE, "r") as f:
-                history = json.load(f)
-        except (OSError, ValueError):
-            print(f"[WARNING] model history file unreadable, reset to default")
-            history = MODEL_PROXY_HISTORY_SCHEMA.copy()
-
-    history["input_tokens"] += stats["prompt_tokens_total"]
-    history["output_tokens"] += stats["completion_tokens_total"]
-
-    return {
-        **stats,
-        "total_tokens_used": (
-            history["input_tokens"] + history["output_tokens"]
-        ),
-        "history": history,
-    }
-
-
-def flush_model_proxy_history():
-    history = get_model_proxy_history()["history"]
-    with open(MODEL_PROXY_HISTORY_FILE, "w") as f:
-        json.dump(history, f, indent=2)
-
-    # Reset clawshell's global counters.
-    if os.path.exists(MODEL_PROXY_STATS_FILE):
-        os.remove(MODEL_PROXY_STATS_FILE)
 
 
 def _lookup_model_context_len(provider, model_id):

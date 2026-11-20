@@ -47,8 +47,6 @@ from file_config import (
     update_connector_IMs,
     get_configured_passwords,
     update_password_managers,
-    get_model_proxy_history,
-    flush_model_proxy_history,
     get_browser_egress,
     set_browser_egress,
     get_hermes_persona_prompt,
@@ -738,13 +736,6 @@ def get_overview():
         overview["connectors"] = {"status": "error", "detail": str(e)}
 
     try:
-        overview["modelproxy"] = get_modelproxy_history()
-    except HTTPException as e:
-        overview["modelproxy"] = {"status": "error", "detail": e.detail}
-    except Exception as e:
-        overview["modelproxy"] = {"status": "error", "detail": str(e)}
-
-    try:
         overview["crons"] = _get_crons_unread_total()
     except HTTPException as e:
         overview["crons"] = {"status": "error", "detail": e.detail}
@@ -1351,17 +1342,6 @@ def delete_browser_egress_switch():
     return {"status": "ok", **state}
 
 
-@app.get("/api/v1/modelproxy/history")
-def get_modelproxy_history():
-    """Read model token usage.
-
-    Returns status:string, requests_total, prompt_tokens_total,
-    completion_tokens_total, total_tokens_used (integers), and history with
-    input_tokens:integer, output_tokens:integer.
-    """
-    return {"status": "ok", **get_model_proxy_history()}
-
-
 def _reload_connectors(category: str, profiles: list[dict]):
     print(f"Received reload for {category} connectors: {len(profiles)} profiles")
     try:
@@ -1651,10 +1631,7 @@ def _update_agents(agents: list[dict]):
             for agent in agents
         ])
 
-        # flush model proxy token stats and restart it to reload new credentials
-        restart_docker_service("sandbox_model_proxy", stop_only=True)
-        flush_model_proxy_history()
-        restart_docker_service("sandbox_model_proxy", start_only=True)
+        restart_docker_service("sandbox_model_proxy")
 
         # Publish complete profiles only after their model credentials are loaded.
         _publish_staged_profiles(staged_profiles)
