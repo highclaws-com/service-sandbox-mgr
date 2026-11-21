@@ -345,6 +345,15 @@ def _check_jfs_mounted() -> bool:
     return False
 
 
+def _get_model_proxy_stats():
+    try:
+        with open('/var/log/clawshell/stats.json') as f:
+            stats = json.load(f)
+    except FileNotFoundError:
+        return {}
+    return {key: stats[key] for key in ('prompt_tokens_total', 'completion_tokens_total')}
+
+
 def _get_crons_unread_total():
     req = urllib.request.Request(
         f"{EVENT_API_BASE_URL}/api/v1/crons/unread-total",
@@ -711,6 +720,8 @@ def get_overview():
         overview["agents"] = {"status": "error", "detail": str(e)}
 
     overview["initialization"] = _get_provision_callback_status()
+
+    overview["modelproxy"] = _get_model_proxy_stats()
 
     if search_status:
         overview["search"] = search_status
