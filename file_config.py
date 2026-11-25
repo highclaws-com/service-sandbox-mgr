@@ -299,7 +299,7 @@ def _rebuild_profile_model_proxy_keys(profile_models: list[tuple[str, dict]]):
     upstream = toml_data["upstream"]
 
     for key in list(upstream):
-        if key.endswith("_custom_base_url"):
+        if key.startswith("profile_"):
             del upstream[key]
 
     # Index provider routing from the remaining static templates.
@@ -316,19 +316,19 @@ def _rebuild_profile_model_proxy_keys(profile_models: list[tuple[str, dict]]):
         if model is None or model.get("auth_method", "token") in OAUTH_TOKEN_PATHS:
             continue
 
-        upstream_overwrite = model.get("upstream_overwrite")
-        if upstream_overwrite is not None:
-            protocol, base_url = upstream_overwrite.split(":", 1)
-            upstream_key = f"profile_{profile}_custom_base_url"
-            # Clawshell appends the request path (e.g. "/v1/chat/completions")
-            # verbatim, so a trailing slash would produce "//v1/...".
-            upstream[upstream_key] = base_url.strip().rstrip("/")
-            proxy_provider = f"{protocol}:{upstream_key}"
-        else:
-            provider = model["provider"]
-            proxy_provider = provider_templates.get(f"vk-{provider}")
-            if proxy_provider is None:
-                raise ValueError(f"Missing Clawshell provider template: {provider}")
+        provider = model["provider"]
+        proxy_provider = provider_templates.get(f"vk-{provider}")
+        if proxy_provider is None:
+            raise ValueError(f"Missing Clawshell provider template: {provider}")
+
+        # "openrouter:openrouter_base_url" -> "openrouter:profile_main_base_url"
+        protocol, template_url_key = proxy_provider.split(":", 1)
+        base_url = model.get("custom_base_url") or upstream[template_url_key]
+        upstream_key = f"profile_{profile}_base_url"
+        # Clawshell appends the request path (e.g. "/v1/chat/completions")
+        # verbatim, so "https://x.com/v1//" -> "https://x.com".
+        upstream[upstream_key] = re.sub(r"/*(/v1)?/*$", "", base_url.strip())
+        proxy_provider = f"{protocol}:{upstream_key}"
 
         # Give each profile its own virtual key so credentials cannot overwrite
         # each other when multiple profiles use the same provider.
