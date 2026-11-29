@@ -1,4 +1,5 @@
 import os
+import random
 import re
 import uuid
 import subprocess
@@ -12,6 +13,7 @@ import shutil
 import glob
 import urllib.request
 import urllib.error
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,7 +40,7 @@ from file_config import (
     PROFILE_NAME_REGEX,
     HERMES_PROFILES_DIR,
     HERMES_PROFILE_STAGING_DIR,
-    HERMES_PROFILES_NO_AUTO_BACKUP_MARKER,
+    NO_AUTO_BACKUP_MARKERS,
     cleanup_staged_profiles,
     clear_profile_remnants,
     clear_profile_tombstones,
@@ -197,15 +199,20 @@ HERMES_PROFILES_BACKUP_RETENTION = 3
 # backup zip: 90 -> a session idle since 100 days ago is not in the zip. The
 # agents' own state.db keeps them.
 HERMES_PROFILES_BACKUP_SESSION_DAYS = 90
+DATABASES_AUTO_BACKUP_INTERVAL_SECONDS = 3 * 3600
+DATABASES_BACKUP_RETENTION = 1
 # Seconds a backup request waits before answering 202 while the backup keeps
 # running; the UI then shows "backup in progress, refresh later": 10s -> 10.
 BACKUP_REPLY_WAIT_SECONDS = 10
 # Runs profile backups in the background, without a time limit.
 backup_executors = {
-    kind: ThreadPoolExecutor(max_workers=1) for kind in ("agents", "browser")
+    kind: ThreadPoolExecutor(max_workers=1)
+    for kind in ("agents", "browser", "databases")
 }
 # Held from a profile backup's start until it finishes.
-backup_locks = {kind: threading.Lock() for kind in ("agents", "browser")}
+backup_locks = {
+    kind: threading.Lock() for kind in ("agents", "browser", "databases")
+}
 # A browser backup zip being written is named with this prefix:
 # browser-profile.bkup.20261116-134427.zip ->
 # .partial-browser-profile.bkup.20261116-134427.zip
@@ -284,6 +291,48 @@ def _backup_agent_profiles():
             "agents", recent_k=None,
         )[HERMES_PROFILES_BACKUP_RETENTION:]:
             os.remove(os.path.join(DISKS_DIR, backup["name"]))
+
+
+def _backup_databases():
+    with _get_db_connection() as conn:
+        rows = conn.execute(
+            'SELECT db_name, username, password FROM "CustomDatabase" ORDER BY id'
+        ).fetchall()
+    if not rows:
+        return
+
+    backup = _new_backup_path(DISKS_DIR, "databases")
+    partial_path = os.path.join(
+        DISKS_DIR, PARTIAL_BACKUP_PREFIX + os.path.basename(backup),
+    )
+    container = docker_containers("db")[0]
+    try:
+        with zipfile.ZipFile(partial_path, "w") as zf:
+            zf.writestr("manifest.json", json.dumps([
+                {"db_name": db_name, "username": username, "password": password}
+                for db_name, username, password in rows
+            ], indent=2))
+            for db_name, _, _ in rows:
+                with zf.open(f"{db_name}.dump", "w") as out:
+                    proc = subprocess.Popen(
+                        [
+                            "docker", "exec", container,
+                            "pg_dump", "-U", "postgres", "-Fc", db_name,
+                        ],
+                        stdout=subprocess.PIPE,
+                    )
+                    shutil.copyfileobj(proc.stdout, out)
+                    if proc.wait() != 0:
+                        raise subprocess.CalledProcessError(proc.returncode, proc.args)
+        ensure_agent_owned(partial_path)
+        os.replace(partial_path, backup)
+    finally:
+        Path(partial_path).unlink(missing_ok=True)
+
+    for backup in recent_backups(
+        "databases", recent_k=None,
+    )[DATABASES_BACKUP_RETENTION:]:
+        os.remove(os.path.join(DISKS_DIR, backup["name"]))
 
 
 def _get_disk_usage(disk):
@@ -482,15 +531,27 @@ def _schedule_hermes_profiles_backup():
     # wait() returns True only on shutdown, so the first backup runs one
     # interval after startup, not on every manager restart.
     while not shutdown_event.wait(
-        HERMES_PROFILES_AUTO_BACKUP_INTERVAL_SECONDS,
+        HERMES_PROFILES_AUTO_BACKUP_INTERVAL_SECONDS + random.uniform(60, 300),
     ):
         if (
             not provision_callback_completed()
-            or os.path.exists(HERMES_PROFILES_NO_AUTO_BACKUP_MARKER)
+            or os.path.exists(NO_AUTO_BACKUP_MARKERS["agents"])
         ):
             continue
         try:
             backup_agent_profiles()
+        except Exception:
+            traceback.print_exc()
+
+
+def _schedule_databases_backup():
+    while not shutdown_event.wait(
+        DATABASES_AUTO_BACKUP_INTERVAL_SECONDS + random.uniform(60, 300),
+    ):
+        if os.path.exists(NO_AUTO_BACKUP_MARKERS["databases"]):
+            continue
+        try:
+            backup_databases()
         except Exception:
             traceback.print_exc()
 
@@ -601,6 +662,11 @@ async def lifespan(app: FastAPI):
         target=_schedule_hermes_profiles_backup, daemon=True,
     )
     thread_hermes_profiles_backup.start()
+
+    thread_databases_backup = threading.Thread(
+        target=_schedule_databases_backup, daemon=True,
+    )
+    thread_databases_backup.start()
 
     yield
     shutdown_event.set()
@@ -1666,7 +1732,7 @@ def _update_agents(agents: list[dict]):
 
 @app.get("/api/v1/backups")
 def recent_backups(
-    kind: Literal["agents", "browser"],
+    kind: Literal["agents", "browser", "databases"],
     recent_k: int | None = Query(10, ge=0, le=10),
 ) -> list[dict]:
     """List backups of `kind` in the worktrees root, newest first.
@@ -1676,7 +1742,8 @@ def recent_backups(
     Internal calls pass `recent_k=None` to include all backups for pruning.
     """
     # No _agent_update_lock: an agent backup holds it for minutes.
-    pattern = os.path.join(DISKS_DIR, f"{kind}-profile.bkup.*.zip")
+    name = kind if kind == "databases" else f"{kind}-profile"
+    pattern = os.path.join(DISKS_DIR, f"{name}.bkup.*.zip")
     backups = sorted(
         (
             path
@@ -1695,7 +1762,9 @@ def recent_backups(
     ]
 
 
-def _run_backup(kind: Literal["agents", "browser"], backup_func, *args):
+def _run_backup(
+    kind: Literal["agents", "browser", "databases"], backup_func, *args,
+):
     if not backup_locks[kind].acquire(blocking=False):
         raise HTTPException(
             status_code=409,
@@ -1736,29 +1805,45 @@ def backup_agent_profiles():
     return _run_backup("agents", _backup_agent_profiles)
 
 
-@app.get("/api/v1/agents/auto-backup")
-def get_hermes_profiles_auto_backup():
-    """Read whether agent profiles are backed up every 3 hours.
+@app.get("/api/v1/{kind}/auto-backup")
+def get_auto_backup(kind: Literal["agents", "databases"]):
+    """Read whether `kind` is backed up every 3 hours.
 
     Returns status:string, enabled:boolean.
     """
     return {
         "status": "ok",
-        "enabled": not os.path.exists(HERMES_PROFILES_NO_AUTO_BACKUP_MARKER),
+        "enabled": not os.path.exists(NO_AUTO_BACKUP_MARKERS[kind]),
     }
 
 
-@app.put("/api/v1/agents/auto-backup")
-def set_hermes_profiles_auto_backup(enabled: bool = Body(embed=True)):
-    """Turn the 3-hourly agent profile backup on or off.
+@app.put("/api/v1/{kind}/auto-backup")
+def set_auto_backup(
+    kind: Literal["agents", "databases"], enabled: bool = Body(embed=True),
+):
+    """Turn the 3-hourly backup of `kind` on or off.
 
     Returns status:string, enabled:boolean.
     """
     if enabled:
-        Path(HERMES_PROFILES_NO_AUTO_BACKUP_MARKER).unlink(missing_ok=True)
+        Path(NO_AUTO_BACKUP_MARKERS[kind]).unlink(missing_ok=True)
     else:
-        ensure_agent_owned(HERMES_PROFILES_NO_AUTO_BACKUP_MARKER)
-    return get_hermes_profiles_auto_backup()
+        ensure_agent_owned(NO_AUTO_BACKUP_MARKERS[kind])
+    return get_auto_backup(kind)
+
+
+@app.put("/api/v1/databases/backup")
+def backup_databases():
+    """Back up all user databases to a zip in the worktrees root, and delete
+    older database backups so that only the newest one remains. Without user
+    databases, no zip is written.
+
+    Returns status:string. 202: the backup is still running after
+    BACKUP_REPLY_WAIT_SECONDS; it continues, so check /worktrees for the new
+    zip later.
+    409: a previous database backup is still running.
+    """
+    return _run_backup("databases", _backup_databases)
 
 
 @app.put("/api/v1/agents/restore")
