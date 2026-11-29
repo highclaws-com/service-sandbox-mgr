@@ -7,7 +7,6 @@ import subprocess
 import urllib.request
 import yaml
 import tomlkit
-from contextlib import contextmanager
 from fastapi import HTTPException
 
 from docker_utils import bitwarden_session, publish_buzz_profile
@@ -131,19 +130,6 @@ def get_hermes_agents() -> list[dict]:
             "model": _get_hermes_agent_model(profile),
         })
     return agents
-
-
-@contextmanager
-def save_and_restore_hermes_config():
-    with open(_get_hermes_path("default", "config.yaml"), "r") as f:
-        config = f.read()
-    yield
-    # Overwrite config.yaml of every agent, e.g. after a restore:
-    # profiles/foo/config.yaml from the backup -> `config`.
-    for agent in get_hermes_agents():
-        with open(_get_hermes_path(agent["id"], "config.yaml"), "w") as f:
-            ensure_agent_owned(f.fileno())
-            f.write(config)
 
 
 def set_hermes_agent(profile: str, display_name: str | None, model_rid: int | None):

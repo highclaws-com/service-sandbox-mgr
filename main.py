@@ -54,7 +54,6 @@ from file_config import (
     update_hermes_timezone,
     get_hermes_timezone,
     get_hermes_agents,
-    save_and_restore_hermes_config,
     set_hermes_agent,
     write_profile_api_server_key,
     provision_callback_completed,
@@ -1787,22 +1786,21 @@ def _restore_agent_profiles(name: str):
         "sandbox_env", "supervisorctl", "-c", SANDBOX_CORE_SUPERVISOR_CONF,
         "stop", HERMES_GATEWAY_PROGRAM,
     )
-    # The service owns config.yaml, so keep the current one, which includes
-    # the sandbox timezone, instead of the backup's possibly outdated copy.
-    with save_and_restore_hermes_config():
-        # `hermes import` only adds files: profiles/foo/ absent from the backup -> gone.
-        for agent in get_hermes_agents()[1:]:
-            docker_service_exec(
-                "sandbox_env", "hermes", "profile", "delete", agent["id"], "--yes",
-                user="agent",
-            )
-        clear_profile_tombstones()
+    # Current: [default, Alice, Bob]. Backup: [default, Bob].
+    # Import mixes files by folder name, e.g. two unrelated Bobs. Delete Alice
+    # and Bob first. Hermes cannot delete default, so default's files still mix.
+    for agent in get_hermes_agents()[1:]:
         docker_service_exec(
-            "sandbox_env", "hermes", "import", "--force",
-            os.path.join("/worktrees", name), user="agent",
+            "sandbox_env", "hermes", "profile", "delete", agent["id"], "--yes",
+            user="agent",
         )
+    clear_profile_tombstones()
     docker_service_exec(
-        "sandbox_env", "copy-hermes-init.sh", "--only-hooks-and-plugins",
+        "sandbox_env", "hermes", "import", "--force",
+        os.path.join("/worktrees", name), user="agent",
+    )
+    docker_service_exec(
+        "sandbox_env", "copy-hermes-init.sh", "--only-bundled-files",
         user="agent",
     )
     agents = [
