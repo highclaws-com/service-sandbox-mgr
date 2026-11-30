@@ -90,6 +90,17 @@ def _add_custom_db(db_name, username, password):
         )
 
 
+def _drop_custom_db(db_name, username):
+    # Drop DB and User (requires autocommit)
+    with _get_db_connection(autocommit=True) as conn:
+        conn.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(db_name)))
+        conn.execute(sql.SQL("DROP USER IF EXISTS {}").format(sql.Identifier(username)))
+
+    # Delete from credentials table
+    with _get_db_connection(autocommit=True) as conn:
+        conn.execute('DELETE FROM "CustomDatabase" WHERE db_name = %s', (db_name,))
+
+
 def init_db():
     try:
         with _get_db_connection(autocommit=True) as conn:
@@ -245,14 +256,7 @@ def delete_user_db(name: str):
                     raise HTTPException(status_code=404, detail="Database credentials not found")
                 username = row[0]
 
-        # Drop DB and User (requires autocommit)
-        with _get_db_connection(autocommit=True) as conn:
-            conn.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(db_name)))
-            conn.execute(sql.SQL("DROP USER IF EXISTS {}").format(sql.Identifier(username)))
-
-        # Delete from credentials table
-        with _get_db_connection(autocommit=True) as conn:
-            conn.execute('DELETE FROM "CustomDatabase" WHERE db_name = %s', (db_name,))
+        _drop_custom_db(db_name, username)
 
         return {"status": "ok", "db_name": db_name}
     except HTTPException:
@@ -336,9 +340,9 @@ def backup_databases():
 
 @router.put("/api/v1/databases/restore")
 def restore_databases(name: str = Body(embed=True)):
-    """Recreate every database in the backup zip `name` in the worktrees root,
-    with the database name, username, and password saved in the zip. None of
-    these databases may exist yet.
+    """Delete every user database, then recreate every database in the backup
+    zip `name` in the worktrees root, with the database name, username, and
+    password saved in the zip.
 
     Returns status:string. 404: the backup zip does not exist.
     """
@@ -346,6 +350,12 @@ def restore_databases(name: str = Body(embed=True)):
         raise HTTPException(status_code=404, detail="Backup not found")
     container = docker_containers("db")[0]
     with zipfile.ZipFile(backup) as zf:
+        with _get_db_connection() as conn:
+            rows = conn.execute(
+                'SELECT db_name, username FROM "CustomDatabase"'
+            ).fetchall()
+        for db_name, username in rows:
+            _drop_custom_db(db_name, username)
         for db in json.loads(zf.read("manifest.json")):
             _add_custom_db(db["db_name"], db["username"], db["password"])
             with zf.open(f"{db['db_name']}.dump") as dump:
