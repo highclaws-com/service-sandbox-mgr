@@ -1846,6 +1846,51 @@ def backup_databases():
     return _run_backup("databases", _backup_databases)
 
 
+@app.put("/api/v1/databases/restore")
+def restore_databases(name: str = Body(embed=True)):
+    """Replace every database in the backup zip `name` in the worktrees root
+    with its backup, keeping the database name, username, and password saved
+    in the zip. Other databases stay as they are.
+
+    Returns status:string. 404: the backup zip does not exist.
+    """
+    if not (backup := _existing_backup_file(name)):
+        raise HTTPException(status_code=404, detail="Backup not found")
+    container = docker_containers("db")[0]
+    with zipfile.ZipFile(backup) as zf:
+        for db in json.loads(zf.read("manifest.json")):
+            with _get_db_connection(autocommit=True) as conn:
+                conn.execute(
+                    sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                        sql.Identifier(db["db_name"])
+                    )
+                )
+                conn.execute(
+                    'DELETE FROM "CustomDatabase" WHERE db_name = %s',
+                    (db["db_name"],),
+                )
+                conn.execute(
+                    'INSERT INTO "CustomDatabase" (username, db_name, password)'
+                    ' VALUES (%s, %s, %s)',
+                    (db["username"], db["db_name"], db["password"]),
+                )
+            _create_scoped_db(db["db_name"], db["username"], db["password"])
+            with zf.open(f"{db['db_name']}.dump") as dump:
+                proc = subprocess.Popen(
+                    [
+                        "docker", "exec", "-i", container,
+                        "pg_restore", "-U", "postgres", "--no-owner",
+                        "--role", db["username"], "-d", db["db_name"],
+                    ],
+                    stdin=subprocess.PIPE,
+                )
+                shutil.copyfileobj(dump, proc.stdin)
+                proc.stdin.close()
+                if proc.wait() != 0:
+                    raise subprocess.CalledProcessError(proc.returncode, proc.args)
+    return {"status": "ok"}
+
+
 @app.put("/api/v1/agents/restore")
 def restore_agent_profiles(name: str = Body(embed=True)):
     """Restore all agent profiles from the backup zip `name` in the worktrees
@@ -2033,14 +2078,19 @@ def _ready_loopback(agents):
         set_loopback_error("local API did not become ready for too long")
         return
 
-    if os.environ.get("SANDBOX_RESTORE_BROWSER") == "true":
+    restore = os.environ["SANDBOX_RESTORE"].split(",")
+    restore_func = {
+        "browser": restore_browser_profile,
+        "databases": restore_databases,
+    }
+    for kind in restore_func.keys() & restore:
         try:
-            if backups := recent_backups("browser", recent_k=1):
-                restore_browser_profile(backups[0]["name"])
+            if backups := recent_backups(kind, recent_k=1):
+                restore_func[kind](backups[0]["name"])
         except Exception as e:
-            print(f"Initial browser backup restore failed; continuing startup: {e}")
+            print(f"Initial {kind} backup restore failed; continuing startup: {e}")
 
-    if os.environ.get("SANDBOX_RESTORE_AGENTS") == "true":
+    if "agents" in restore:
         try:
             if backups := recent_backups("agents", recent_k=1):
                 # Leave the marker to the callback below: if the callback fails,
