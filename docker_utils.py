@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import HTTPException
 
@@ -236,3 +237,16 @@ def recover_stopped_docker_services_on_reboot(shutdown_event):
             break
         if shutdown_event.wait(DOCKER_SERVICE_HEAL_RETRY_SECONDS):
             break
+
+
+def run_concurrently(tasks):
+    if not tasks:
+        return
+
+    with ThreadPoolExecutor(max_workers=len(tasks)) as executor:
+        futures = [
+            executor.submit(task[0], *task[1:])
+            for task in tasks
+        ]
+        for future in futures:
+            future.result()
