@@ -113,6 +113,17 @@ def _create_scoped_db(db_name, username, password):
         )
 
 
+def _add_custom_db(db_name, username, password):
+    _create_scoped_db(db_name, username, password)
+
+    # Insert into credentials table
+    with _get_db_connection(autocommit=True) as conn:
+        conn.execute(
+            'INSERT INTO "CustomDatabase" (username, db_name, password) VALUES (%s, %s, %s)',
+            (username, db_name, password)
+        )
+
+
 def _init_db():
     try:
         with _get_db_connection(autocommit=True) as conn:
@@ -1208,14 +1219,7 @@ def create_user_db(name: str):
     password = secrets.token_urlsafe(16)
 
     try:
-        _create_scoped_db(db_name, username, password)
-
-        # Insert into credentials table
-        with _get_db_connection(autocommit=True) as conn:
-            conn.execute(
-                'INSERT INTO "CustomDatabase" (username, db_name, password) VALUES (%s, %s, %s)',
-                (username, db_name, password)
-            )
+        _add_custom_db(db_name, username, password)
 
         return {
             "status": "ok",
@@ -1848,9 +1852,9 @@ def backup_databases():
 
 @app.put("/api/v1/databases/restore")
 def restore_databases(name: str = Body(embed=True)):
-    """Replace every database in the backup zip `name` in the worktrees root
-    with its backup, keeping the database name, username, and password saved
-    in the zip. Other databases stay as they are.
+    """Recreate every database in the backup zip `name` in the worktrees root,
+    with the database name, username, and password saved in the zip. None of
+    these databases may exist yet.
 
     Returns status:string. 404: the backup zip does not exist.
     """
@@ -1859,22 +1863,7 @@ def restore_databases(name: str = Body(embed=True)):
     container = docker_containers("db")[0]
     with zipfile.ZipFile(backup) as zf:
         for db in json.loads(zf.read("manifest.json")):
-            with _get_db_connection(autocommit=True) as conn:
-                conn.execute(
-                    sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
-                        sql.Identifier(db["db_name"])
-                    )
-                )
-                conn.execute(
-                    'DELETE FROM "CustomDatabase" WHERE db_name = %s',
-                    (db["db_name"],),
-                )
-                conn.execute(
-                    'INSERT INTO "CustomDatabase" (username, db_name, password)'
-                    ' VALUES (%s, %s, %s)',
-                    (db["username"], db["db_name"], db["password"]),
-                )
-            _create_scoped_db(db["db_name"], db["username"], db["password"])
+            _add_custom_db(db["db_name"], db["username"], db["password"])
             with zf.open(f"{db['db_name']}.dump") as dump:
                 proc = subprocess.Popen(
                     [
