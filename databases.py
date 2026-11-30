@@ -37,7 +37,7 @@ GUACAMOLE_DB_USER = os.environ["GUACAMOLE_DB_USER"]
 GUACAMOLE_DB_PASSWORD = os.environ["GUACAMOLE_DB_PASSWORD"]
 
 DATABASES_AUTO_BACKUP_INTERVAL_SECONDS = 3 * 3600
-DATABASES_BACKUP_RETENTION = 1
+DATABASES_BACKUP_RETENTION = 3
 
 router = APIRouter()
 
@@ -323,7 +323,7 @@ def list_db_and_tables():
 @router.put("/api/v1/databases/backup")
 def backup_databases():
     """Back up all user databases to a zip in the worktrees root, and delete
-    older database backups so that only the newest one remains. Without user
+    older database backups so that only the newest 3 remain. Without user
     databases, no zip is written.
 
     Returns status:string. 202: the backup is still running after
