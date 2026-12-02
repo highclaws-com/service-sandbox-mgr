@@ -33,6 +33,7 @@ from file_config import (
     clear_profile_tombstones,
     get_configured_connectors,
     get_configured_passwords,
+    get_hermes_agent_name,
     get_hermes_agents,
     get_hermes_persona_prompt,
     get_hermes_timezone,
@@ -165,6 +166,19 @@ def schedule_hermes_profiles_backup(shutdown_event):
             traceback.print_exc()
 
 
+def update_any_buzz_profile(profile: str):
+    if not any(c["provider"] == "Buzz" for c in get_configured_connectors(profile)):
+        return
+    # Hermes connects to Buzz only once the key has a profile,
+    # so publish the agent's display name, e.g. "Jenni". A fresh default
+    # agent has no name yet: None -> "Default Assistant".
+    name = get_hermes_agent_name(profile)
+    home = "/home/agent/.hermes" + ("" if profile == "default" else f"/profiles/{profile}")
+    docker_service_exec("sandbox_env", "sh", "-c",
+        f'set -a; . {home}/.env; buzz users set-profile --name "$0"',
+        name or "Default Assistant", user="agent")
+
+
 def _reload_connectors(category: str, profiles: list[dict]):
     print(f"Received reload for {category} connectors: {len(profiles)} profiles")
     try:
@@ -172,6 +186,7 @@ def _reload_connectors(category: str, profiles: list[dict]):
             profile = item["profile_id"]
             if category == "IMs":
                 update_connector_IMs(profile, item["rows"])
+                update_any_buzz_profile(profile)
             elif category == "passwords":
                 update_password_managers(profile, item["rows"])
             else:
@@ -431,19 +446,16 @@ def _update_agents(agents: list[dict]):
 
     staged_profiles = []
     try:
-        old_profiles = {
-            agent["id"]: agent["display_name"]
-            for agent in get_hermes_agents()
-        }
+        old_profile_ids = {agent["id"] for agent in get_hermes_agents()}
         for agent in agents:
             profile_id = agent["id"]
             display_name = agent.get("display_name")
-            if profile_id not in old_profiles:
+            if profile_id not in old_profile_ids:
                 staged_profiles.append(profile_id)
                 _provision_profile(profile_id)
             set_hermes_agent(profile_id, display_name, agent.get("model_rid"))
 
-        for profile in old_profiles.keys() - new_profile_ids:
+        for profile in old_profile_ids - new_profile_ids:
             docker_service_exec(
                 "sandbox_env", "hermes", "profile", "delete", profile, "--yes",
                 user="agent",
@@ -458,6 +470,9 @@ def _update_agents(agents: list[dict]):
 
         # Publish complete profiles only after their model credentials are loaded.
         _publish_staged_profiles(staged_profiles)
+
+        for profile_id in new_profile_ids:
+            update_any_buzz_profile(profile_id)
     except Exception as e:
         print(f"Failed to update agents: {e}")
         raise HTTPException(status_code=500, detail=f"Agent update failed: {e}")

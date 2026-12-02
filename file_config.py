@@ -9,7 +9,7 @@ import yaml
 import tomlkit
 from fastapi import HTTPException
 
-from docker_utils import bitwarden_session, publish_buzz_profile
+from docker_utils import bitwarden_session
 
 AGENT_UID = int(os.environ.get("AGENT_UID", "1000"))
 AGENT_GID = int(os.environ.get("AGENT_GID", "1000"))
@@ -580,8 +580,6 @@ def update_connector_IMs(profile: str, rows: list[dict]):
         if row["key"] is not None:
             env.update(provider_env)
     write_hermes_env(profile, env, remove_keys)
-    if any(row["provider"] == "Buzz" for row in rows):
-        publish_buzz_profile(profile, get_hermes_agent_name(profile))
 
 
 def get_configured_passwords(profile: str = "default") -> list[dict]:

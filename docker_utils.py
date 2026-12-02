@@ -46,16 +46,6 @@ def docker_service_exec(service, *args, user=None, secrets=None, timeout=None):
         raise
 
 
-def publish_buzz_profile(profile, name):
-    # Hermes connects to Buzz only once the key has a profile,
-    # so publish the agent's display name, e.g. "Jenni". A fresh default
-    # agent has no name yet: None -> "Default Assistant".
-    home = "/home/agent/.hermes" + ("" if profile == "default" else f"/profiles/{profile}")
-    docker_service_exec("sandbox_env", "sh", "-c",
-        f'set -a; . {home}/.env; buzz users set-profile --name "$0"',
-        name or "Default Assistant", user="agent")
-
-
 # Runs as the agent inside sandbox_env. Secrets arrive only as env vars
 # (BW_CLIENTID, BW_CLIENTSECRET, BW_PASSWORD); the session key is the only stdout.
 # Re-running is safe: it always logs out first (bw only changes server while logged out),
