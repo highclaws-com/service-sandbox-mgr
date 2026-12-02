@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
 from fastapi import APIRouter, Body, HTTPException
@@ -273,6 +274,25 @@ def delete_browser_egress_switch():
     return {"status": "ok", **state}
 
 
+def _write_browser_profile_zip(partial_path):
+    def raise_walk_error(error):
+        raise error
+
+    profile = Path(BROWSER_PROFILE_DIR)
+    with zipfile.ZipFile(partial_path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for root, dirs, files in os.walk(profile, onerror=raise_walk_error):
+            directory = Path(root)
+            if directory == profile / "Default" / "Service Worker" and "CacheStorage" in dirs:
+                dirs.remove("CacheStorage")
+            for name in dirs:
+                path = directory / name
+                archive.write(path, path.relative_to(profile))
+            for name in files:
+                path = directory / name
+                if path.is_file():
+                    archive.write(path, path.relative_to(profile))
+
+
 def _backup_browser_profile(retention: int):
     backup = new_backup_path(DISKS_DIR, "browser-profile")
     # Zipping can take minutes. If a partial zip is listed, deleting the
@@ -287,9 +307,7 @@ def _backup_browser_profile(retention: int):
             # Stop the container, not just Chromium, so autoheal cannot restart it.
             stop_browser()
         try:
-            shutil.make_archive(
-                partial_path.removesuffix(".zip"), "zip", BROWSER_PROFILE_DIR,
-            )
+            _write_browser_profile_zip(partial_path)
             ensure_agent_owned(partial_path)
             os.replace(partial_path, backup)
         finally:
