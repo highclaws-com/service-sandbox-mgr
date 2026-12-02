@@ -189,7 +189,7 @@ def stop_disk_activity():
 
 @router.get("/api/v1/disks")
 def list_disks():
-    """List worktrees: status:string, capacity_bytes:integer, disks:array.
+    """List worktrees: status:string, capacity_bytes:integer, used_bytes:integer, disks:array.
 
     Each worktree has name:string, created_at:string, last_accessed_at:string,
     usage_bytes:integer.
@@ -228,13 +228,14 @@ def list_disks():
             disks.append(disk_info)
 
     try:
-        capacity_bytes = shutil.disk_usage(DISKS_DIR).total
-    except Exception:
-        capacity_bytes = 0
+        capacity_bytes, used_bytes, _ = shutil.disk_usage(DISKS_DIR)
+    except OSError:
+        capacity_bytes = used_bytes = 0
 
     return {
         "status": "ready",
         "capacity_bytes": capacity_bytes,
+        "used_bytes": used_bytes,
         "disks": disks
     }
 
