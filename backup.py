@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 
 from disks import DISKS_DIR
@@ -48,6 +48,7 @@ def existing_backup_file(name: str) -> str | None:
 def recent_backups(
     kind: Literal["agents", "browser", "databases"],
     recent_k: int | None = Query(10, ge=0, le=10),
+    response: Response = None,
 ) -> list[dict]:
     """List backups of `kind` in the worktrees root, newest first.
 
@@ -56,6 +57,8 @@ def recent_backups(
     Internal calls pass `recent_k=None` to include all backups for pruning.
     """
     # No agent_update_lock: an agent backup holds it for minutes.
+    if response is not None and backup_locks[kind].locked():
+        response.status_code = 202
     name = kind if kind == "databases" else f"{kind}-profile"
     pattern = os.path.join(DISKS_DIR, f"{name}.bkup.*.zip")
     backups = sorted(
