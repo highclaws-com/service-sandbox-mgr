@@ -120,8 +120,8 @@ def get_versions():
     if not container_ids:
         raise RuntimeError("No containers found for service sandbox_env")
     return {
-        "env_image": _get_container_image(container_ids[0]),
-        "mgr_image": _get_container_image(os.environ["HOSTNAME"]),
+        "sandbox_env": _get_container_image(container_ids[0]),
+        "sandbox_mgr": _get_container_image(os.environ["HOSTNAME"]),
     }
 
 
