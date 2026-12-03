@@ -17,7 +17,7 @@ import disks
 import provision
 import reverse_tunnel
 from docker_utils import (
-    get_env_image,
+    get_versions,
     is_docker_service_stopped,
     recover_stopped_docker_services_on_reboot,
     restart_docker_service,
@@ -182,9 +182,9 @@ def get_overview():
     overview = {}
 
     try:
-        overview["env_image"] = get_env_image()
+        overview["versions"] = get_versions()
     except Exception as e:
-        overview["env_image"] = {"status": "error", "detail": str(e)}
+        overview["versions"] = {"status": "error", "detail": str(e)}
 
     try:
         with urllib.request.urlopen("http://sandbox_env:8089/", timeout=1) as response:

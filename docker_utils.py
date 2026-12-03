@@ -95,19 +95,34 @@ def _get_docker_project():
     return project
 
 
-def get_env_image():
+def _get_container_image(container_id):
+    image = subprocess.run(
+        [
+            "docker", "container", "inspect", container_id,
+            "--format", "{{.Image}}",
+        ],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    created = subprocess.run(
+        [
+            "docker", "image", "inspect", image,
+            "--format", "{{.Created}}",
+        ],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    return {"id": image, "created": created}
+
+
+def get_versions():
     container_ids = docker_containers(
         "sandbox_env", include_stopped=True, project=_get_docker_project(),
     )
     if not container_ids:
         raise RuntimeError("No containers found for service sandbox_env")
-    return subprocess.run(
-        [
-            "docker", "container", "inspect", container_ids[0],
-            "--format", "{{.Image}}",
-        ],
-        capture_output=True, text=True, check=True,
-    ).stdout.strip()
+    return {
+        "env_image": _get_container_image(container_ids[0]),
+        "mgr_image": _get_container_image(os.environ["HOSTNAME"]),
+    }
 
 
 def _get_exited_docker_services() -> set[str]:
