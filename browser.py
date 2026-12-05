@@ -35,7 +35,7 @@ BROWSER_HOST = os.environ.get("BROWSER_HOST", "web_browser")
 BROWSER_PORT = os.environ.get("BROWSER_PORT", "9223")
 BROWSER_CDP_URL = f"http://{BROWSER_HOST}:{BROWSER_PORT}"
 BROWSER_UI_API_BASE_URL = os.environ.get("BROWSER_UI_API_BASE_URL").rstrip("/")
-MAX_FAVICONS = int(os.environ.get("MAX_FAVICONS", "6"))
+MAX_FAVICONS = int(os.environ.get("MAX_FAVICONS", "8"))
 BROWSER_EGRESS_WG_IP = os.environ.get("BROWSER_EGRESS_WG_IP", "")
 BROWSER_PROFILE_DIR = os.environ["BROWSER_PROFILE_DIR"]
 
