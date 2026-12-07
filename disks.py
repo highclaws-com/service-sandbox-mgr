@@ -437,9 +437,18 @@ def init_tutorial_disk(locale):
     tmp_path = os.path.join(DISKS_DIR, "tutorial_tmp")
     try:
         subprocess.run(
-            ["git", "clone", "-b", "deploy", "--depth", "1", TUTORIAL_GIT_REPO, tmp_path],
-            check=True
+            [
+                "git", "clone", "-b", "deploy", "--depth", "1",
+                "--filter=blob:none", "--no-checkout", TUTORIAL_GIT_REPO, tmp_path,
+            ],
+            check=True,
         )
+        subprocess.run(
+            ["git", "sparse-checkout", "set", "--cone", "--", locale],
+            cwd=tmp_path,
+            check=True,
+        )
+        subprocess.run(["git", "checkout", "deploy"], cwd=tmp_path, check=True)
 
         translate_file = os.path.join(tmp_path, "translate.json")
         with open(translate_file, "r") as f:
