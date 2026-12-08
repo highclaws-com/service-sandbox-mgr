@@ -83,7 +83,7 @@ def _get_disk_usage(disk):
 
 
 def is_valid_disk_name(name: str) -> bool:
-    if len(name) < 1 or len(name) > 32:
+    if len(name) < 1 or len(name) > 20:
         return False
     return bool(VALID_NAME_REGEX.match(name))
 
@@ -249,7 +249,7 @@ def list_disks():
 def create_disk(name: str):
     """Create a worktree. Returns status:string, name:string.
 
-    400: invalid name (1-32 letters, digits, _, space or -).
+    400: invalid name (1-20 letters, digits, _, space or -).
     409: worktree already exists.
     """
     if not is_valid_disk_name(name):
