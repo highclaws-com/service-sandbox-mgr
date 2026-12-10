@@ -39,6 +39,7 @@ last_usage_refresh_lock = threading.Lock()
 longrun_process = None
 
 JFS_INFO_TIMEOUT_SECONDS = 10
+JFS_MAX_WRITE_BYTES = 64 * 1024 * 1024
 USAGE_REFRESH_POLL_SECONDS = 2
 USAGE_REFRESH_TIMESTAMP_EPSILON = 2
 
@@ -233,6 +234,10 @@ def list_disks():
 
     try:
         capacity_bytes, _, free_bytes = shutil.disk_usage(DISKS_DIR)
+        # JuiceFS rejects a write that does not fit as a whole, so hide the last
+        # piece of space: the usage bar shows 100% before any write can fail.
+        capacity_bytes -= JFS_MAX_WRITE_BYTES
+        free_bytes = max(0, free_bytes - JFS_MAX_WRITE_BYTES)
     except OSError:
         capacity_bytes = free_bytes = 0
 
