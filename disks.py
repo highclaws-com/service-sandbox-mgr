@@ -22,6 +22,8 @@ DISKS_DIR = os.path.join(JFS_MNT, os.environ["DISKS_FOLDER_NAME"])
 BIRTH_DIR = DISKS_DIR + ".birth"
 JFS_MOUNT_CONTAINER = os.environ["JFS_MOUNT_CONTAINER"]
 JFS_REDIS_CONTAINER = os.environ["JFS_REDIS_CONTAINER"]
+HOST_CONFIG_DIR = "/host_config"
+JFS_FREE_SPACE_RATIO = float(os.environ["JFS_FREE_SPACE_RATIO"])
 
 # Unicode letters, numbers, underscores, spaces, and hyphens.
 VALID_NAME_REGEX = re.compile(r"^[\w -]+$")
@@ -238,13 +240,17 @@ def list_disks():
         # piece of space: the usage bar shows 100% before any write can fail.
         capacity_bytes -= JFS_MAX_WRITE_BYTES
         free_bytes = max(0, free_bytes - JFS_MAX_WRITE_BYTES)
+        # Worktrees share the system space, and JuiceFS stops writing when
+        # less than JFS_FREE_SPACE_RATIO of it is free.
+        system_bytes, _, system_free_bytes = shutil.disk_usage(HOST_CONFIG_DIR)
+        system_free_bytes -= int(JFS_FREE_SPACE_RATIO * system_bytes)
     except OSError:
-        capacity_bytes = free_bytes = 0
+        capacity_bytes = free_bytes = system_free_bytes = 0
 
     return {
         "status": "ready",
         "capacity_bytes": capacity_bytes,
-        "free_bytes": free_bytes,
+        "free_bytes": max(0, min(free_bytes, system_free_bytes)),
         "root_files_bytes": root_files_bytes,
         "disks": disks
     }
