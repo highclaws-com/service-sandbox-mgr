@@ -57,11 +57,6 @@ EVENT_API_TIMEOUT_SECONDS = int(os.environ.get("EVENT_API_TIMEOUT_SECONDS", "2")
 HERMES_PROFILES_AUTO_BACKUP_INTERVAL_SECONDS = 3 * 3600
 # Newest agent profile backup zips kept; older ones are deleted.
 HERMES_PROFILES_BACKUP_RETENTION = 3
-# Chat sessions inactive this many days are left out of an agent profile
-# backup zip: 90 -> a session idle since 100 days ago is not in the zip. The
-# agents' own state.db keeps them.
-HERMES_PROFILES_BACKUP_SESSION_DAYS = 90
-
 # The core supervisor owns hermes-gateway. Its config is outside supervisorctl's
 # default search paths and its socket is root-only, so restarts must pass -c and
 # run as the image's default user (root).
@@ -80,7 +75,6 @@ def _backup_agent_profiles():
         try:
             docker_service_exec(
                 "sandbox_env", "hermes", "backup",
-                "--prune-older-than", str(HERMES_PROFILES_BACKUP_SESSION_DAYS),
                 "-o", output,
                 user="agent",
             )
