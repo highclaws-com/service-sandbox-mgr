@@ -193,7 +193,7 @@ def stop_disk_activity():
 @router.get("/api/v1/disks")
 def list_disks():
     """List worktrees: status:string, capacity_bytes:integer, free_bytes:integer,
-    root_files_bytes:integer, disks:array.
+    system_bytes:integer, root_files_bytes:integer, disks:array.
 
     Each worktree has name:string, created_at:string, last_accessed_at:string,
     usage_bytes:integer.
@@ -244,13 +244,15 @@ def list_disks():
         # less than JFS_FREE_SPACE_RATIO of it is free.
         system_bytes, _, system_free_bytes = shutil.disk_usage(HOST_CONFIG_DIR)
         system_free_bytes -= int(JFS_FREE_SPACE_RATIO * system_bytes)
+        system_free_bytes = max(0, system_free_bytes)
     except OSError:
         capacity_bytes = free_bytes = system_free_bytes = 0
 
     return {
         "status": "ready",
         "capacity_bytes": capacity_bytes,
-        "free_bytes": max(0, min(free_bytes, system_free_bytes)),
+        "free_bytes": min(free_bytes, system_free_bytes),
+        "system_bytes": max(0, free_bytes - system_free_bytes),
         "root_files_bytes": root_files_bytes,
         "disks": disks
     }
