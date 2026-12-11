@@ -228,7 +228,7 @@ def set_browser_egress(wg_ip: str | None) -> dict:
     return get_browser_egress()
 
 
-def get_hermes_persona_prompt(profile: str = "default") -> dict:
+def _get_hermes_persona_prompt(profile: str) -> str:
     with open(_get_hermes_path(profile, "SOUL.md"), "r", encoding="utf-8") as f:
         prompt = f.read()
 
@@ -239,10 +239,19 @@ def get_hermes_persona_prompt(profile: str = "default") -> dict:
     if prompt.endswith(HERMES_PERSONA_PROMPT_SUFFIX):
         prompt = prompt[:-len(HERMES_PERSONA_PROMPT_SUFFIX)].strip()
 
+    return prompt
+
+
+def get_hermes_persona_prompts() -> dict:
     return {
-        "prompt": prompt,
-        "word_count": _count_persona_prompt_words(prompt),
         "word_limit": MAX_PERSONA_PROMPT_WORDS,
+        "items": [
+            {
+                "profile_id": agent["id"],
+                "prompt": _get_hermes_persona_prompt(agent["id"]),
+            }
+            for agent in get_hermes_agents()
+        ],
     }
 
 

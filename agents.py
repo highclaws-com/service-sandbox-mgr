@@ -35,7 +35,7 @@ from file_config import (
     get_configured_passwords,
     get_hermes_agent_name,
     get_hermes_agents,
-    get_hermes_persona_prompt,
+    get_hermes_persona_prompts,
     get_hermes_timezone,
     provision_callback_completed,
     reload_profile_configs,
@@ -335,18 +335,18 @@ def _reload_timezone(payload: dict):
 
 
 @router.get("/api/v1/prompt/persona")
-def get_persona_prompt(profile: str = Query(default="default")):
-    """Read a profile's persona prompt.
+def get_persona_prompts():
+    """Read the persona prompts of all profiles.
 
-    Returns prompt:string, word_count:integer, word_limit:integer.
-    404: persona file not found.
+    Returns word_limit:integer, items:array of {profile_id:string, prompt:string}.
+    404: a persona file not found.
     """
     try:
-        return get_hermes_persona_prompt(profile)
+        return get_hermes_persona_prompts()
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Persona prompt file not found")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to read persona prompt: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to read persona prompts: {e}")
 
 
 @router.put("/api/v1/prompt/persona")
