@@ -67,6 +67,10 @@ def ensure_agent_owned(path, recursive=False):
         os.chown(path, AGENT_UID, AGENT_GID)
 
 
+def hermes_home(profile: str) -> str:
+    return "/home/agent/.hermes" + ("" if profile == "default" else f"/profiles/{profile}")
+
+
 def _get_hermes_path(profile: str, filename: str) -> str:
     assert filename in {"config.yaml", ".env", "SOUL.md", "profile.yaml"}, filename
     if not PROFILE_NAME_REGEX.fullmatch(profile):
@@ -607,10 +611,7 @@ def update_password_managers(profile: str, rows: list[dict]):
             env["OP_SERVICE_ACCOUNT_TOKEN"] = str(key.get("service_account_token") or "")
         elif row["provider"] == "Bitwarden":
             # Container path of the profile's bw state, on the persistent hermes volume.
-            home = "/home/agent/.hermes"
-            if profile != "default":
-                home += f"/profiles/{profile}"
-            env["BITWARDENCLI_APPDATA_DIR"] = f"{home}/bitwarden"
+            env["BITWARDENCLI_APPDATA_DIR"] = f"{hermes_home(profile)}/bitwarden"
             env["BW_SESSION"] = bitwarden_session(env["BITWARDENCLI_APPDATA_DIR"], key)
         else:
             raise NotImplementedError(f"provider '{row['provider']}' not implemented yet.")

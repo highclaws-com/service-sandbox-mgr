@@ -182,7 +182,7 @@ def _ready_loopback(agents):
                 # is absent (a failed initial callback leaves it absent). Record that the
                 # requested profiles are provisioned so a later sandbox_env restart keeps
                 # them.
-                # Mark completion only after connector cleanup and gateway restart succeed.
+                # Mark completion only after connector cleanup and reload succeed.
                 # The central job must also finish its database updates first.
                 provision_callback_completed(True)
                 return

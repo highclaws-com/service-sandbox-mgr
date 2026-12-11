@@ -31,6 +31,7 @@ from file_config import (
     cleanup_staged_profiles,
     clear_profile_remnants,
     clear_profile_tombstones,
+    hermes_home,
     get_configured_connectors,
     get_configured_passwords,
     get_hermes_agent_name,
@@ -167,10 +168,25 @@ def update_any_buzz_profile(profile: str):
     # so publish the agent's display name, e.g. "Jenni". A fresh default
     # agent has no name yet: None -> "Default Assistant".
     name = get_hermes_agent_name(profile)
-    home = "/home/agent/.hermes" + ("" if profile == "default" else f"/profiles/{profile}")
+    home = hermes_home(profile)
     docker_service_exec("sandbox_env", "sh", "-c",
         f'set -a; . {home}/.env; buzz users set-profile --name "$0"',
         name or "Default Assistant", user="agent")
+
+
+def reconcile_IM_platforms(profile: str):
+    result = docker_service_exec(
+        "sandbox_env", "python3", "-c",
+        "import json, sys; "
+        "from hermes_cli.gateway_platform_live import "
+        "reconcile_running_gateway_platforms; "
+        "print(json.dumps(reconcile_running_gateway_platforms(*sys.argv[1:])))",
+        profile, hermes_home(profile),
+        user="agent",
+    )
+    answer = json.loads(result.stdout)
+    if answer is None or answer.get("error"):
+        raise RuntimeError(f"gateway did not apply {profile}'s IMs: {answer}")
 
 
 def _reload_connectors(category: str, profiles: list[dict]):
@@ -181,6 +197,7 @@ def _reload_connectors(category: str, profiles: list[dict]):
             if category == "IMs":
                 update_connector_IMs(profile, item["rows"])
                 update_any_buzz_profile(profile)
+                reconcile_IM_platforms(profile)
             elif category == "passwords":
                 update_password_managers(profile, item["rows"])
             else:
@@ -191,14 +208,6 @@ def _reload_connectors(category: str, profiles: list[dict]):
             status_code=500, detail=f"{category} connector update failed: {e}",
         )
 
-    # A routed profile reads its .env once when the gateway builds it.
-    # Adapters live in the gateway process and read tokens only when (re)built.
-    # Restart the program, not the container: the entrypoint deletes profiles/*
-    # when the provision marker is absent.
-    restart_supervisor_program(
-        "sandbox_env", HERMES_GATEWAY_PROGRAM,
-        config=SANDBOX_CORE_SUPERVISOR_CONF,
-    )
     return {"status": "ok"}
 
 
@@ -232,10 +241,11 @@ def reload_connectors(
             }},
     }),
 ):
-    """Replace connectors of the given profiles; restarts the agent gateway.
+    """Replace connectors of the given profiles; the running agent gateway
+    applies them without a restart.
 
     Returns status:string.
-    500: config update or restart failed.
+    500: config update failed, or the gateway did not apply it.
     """
     with agent_update_lock:
         return _reload_connectors("IMs", profiles)
@@ -267,13 +277,14 @@ def reload_passwords(
             }},
     }),
 ):
-    """Replace the password managers of the given agents; restarts the agent gateway.
+    """Replace the password managers of the given agents; the agent's next turn
+    reads them without a gateway restart.
 
     1Password: writes OP_SERVICE_ACCOUNT_TOKEN. Bitwarden: logs `bw` in with the
     API key inside the sandbox, unlocks it, and writes the BW_SESSION it returns.
 
     Returns status:string.
-    500: login, config update, or restart failed.
+    500: login or config update failed.
     """
     with agent_update_lock:
         return _reload_connectors("passwords", profiles)
