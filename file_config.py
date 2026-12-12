@@ -612,7 +612,9 @@ def update_password_managers(profile: str, rows: list[dict]):
         elif row["provider"] == "Bitwarden":
             # Container path of the profile's bw state, on the persistent hermes volume.
             env["BITWARDENCLI_APPDATA_DIR"] = f"{hermes_home(profile)}/bitwarden"
-            env["BW_SESSION"] = bitwarden_session(env["BITWARDENCLI_APPDATA_DIR"], key)
+            env["BW_SESSION"] = bitwarden_session(
+                hermes_home(profile), env["BITWARDENCLI_APPDATA_DIR"], key,
+            )
         else:
             raise NotImplementedError(f"provider '{row['provider']}' not implemented yet.")
     # Remove every password-manager key first, so unbinding Bitwarden also drops its stale BW_SESSION.

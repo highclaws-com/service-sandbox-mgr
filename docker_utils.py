@@ -61,10 +61,10 @@ bw unlock --passwordenv BW_PASSWORD --raw --nointeraction
 '''
 
 
-def bitwarden_session(appdata: str, key: dict) -> str:
+def bitwarden_session(home: str, appdata: str, key: dict) -> str:
     proc = docker_service_exec(
         "sandbox_env",
-        "env", f"BITWARDENCLI_APPDATA_DIR={appdata}",
+        "env", f"HERMES_HOME={home}", f"BITWARDENCLI_APPDATA_DIR={appdata}",
         f"BW_SERVER_URL={str(key.get('server_url') or '').strip()}",
         "sh", "-c", _BITWARDEN_LOGIN_SCRIPT,
         secrets={
