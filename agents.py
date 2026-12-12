@@ -530,7 +530,7 @@ def _restore_agent_profiles(name: str):
         raise HTTPException(status_code=404, detail="Backup not found")
     # Stop the gateway to prevent concurrent writes while restoring state.db.
     # `hermes import` neither stops it nor, inside a container, restarts it;
-    # _reload_connectors below restarts it.
+    # Start it only after clearing every restored profile's IM connectors.
     docker_service_exec(
         "sandbox_env", "supervisorctl", "-c", SANDBOX_CORE_SUPERVISOR_CONF,
         "stop", HERMES_GATEWAY_PROGRAM,
@@ -557,6 +557,10 @@ def _restore_agent_profiles(name: str):
         for agent in get_hermes_agents()
     ]
     _update_agents(agents)
-    return _reload_connectors(
-        "IMs", [{"profile_id": agent["id"], "rows": []} for agent in agents]
+    for agent in agents:
+        update_connector_IMs(agent["id"], [])
+    docker_service_exec(
+        "sandbox_env", "supervisorctl", "-c", SANDBOX_CORE_SUPERVISOR_CONF,
+        "start", HERMES_GATEWAY_PROGRAM,
     )
+    return {"status": "ok"}
