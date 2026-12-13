@@ -97,18 +97,15 @@ def get_browser_tabs():
             t for t in data if t.get("type") == "page" and t.get("url") != "about:blank"
         ]
 
-        # Skip tabs without an icon, or the console shows a broken image for them.
-        top_tabs = []
-        for t in tabs:
-            favicon_url = t.get("faviconUrl")
-            if favicon_url and len(top_tabs) < MAX_FAVICONS:
-                tab_info = {
-                    "id": t.get("id"),
-                    "title": t.get("title", ""),
-                    "url": t.get("url", ""),
-                    "faviconUrl": favicon_url
-                }
-                top_tabs.append(tab_info)
+        top_tabs = [
+            {
+                "id": t.get("id"),
+                "title": t.get("title", ""),
+                "url": t.get("url", ""),
+                "faviconUrl": t.get("faviconUrl") or "",
+            }
+            for t in tabs[:MAX_FAVICONS]
+        ]
 
         return {"status": "ok", "tab_count": len(tabs), "top_tabs": top_tabs}
     except Exception as e:
