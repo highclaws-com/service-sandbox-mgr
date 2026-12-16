@@ -8,7 +8,6 @@ import urllib.request
 from typing import Literal
 import yaml
 import tomlkit
-from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from docker_utils import bitwarden_session

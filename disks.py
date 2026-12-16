@@ -314,9 +314,7 @@ def clone_disk(old: str, new: str):
             new_path,
         ]
         # blocking, but juicefs clone command is fast, metadata-only operation.
-        res_clone = subprocess.run(
-            cmd_clone, capture_output=True, text=True, check=True
-        )
+        subprocess.run(cmd_clone, capture_output=True, text=True, check=True)
 
         birth_marker = os.path.join(BIRTH_DIR, new)
         open(birth_marker, "a").close()

@@ -92,8 +92,6 @@ def _track_provision_job(api_prefix, job_id, jwt_cookie_name, jwt, timeout_secon
 
 
 def _ready_loopback(agents):
-    global provision_callback_error
-
     def set_loopback_error(msg):
         global provision_callback_error
         print(f"Initial agent loopback failed: {msg}")
