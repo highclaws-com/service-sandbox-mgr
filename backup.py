@@ -1,5 +1,6 @@
 import glob
 import os
+import random
 import threading
 import time
 import traceback
@@ -127,7 +128,8 @@ def schedule_auto_backup(
     kind: Literal["agents", "databases"], backup_func, shutdown_event,
 ):
     last_attempt = 0.0
-    while not shutdown_event.wait(60):
+    # Jitter spreads overdue backups over 1-5 min after a host restart.
+    while not shutdown_event.wait(random.uniform(60, 300)):
         try:
             config = read_auto_backup_config(kind)
             last_backup = max([
