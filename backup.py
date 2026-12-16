@@ -16,7 +16,6 @@ from disks import DISKS_DIR
 from file_config import (
     AUTO_BACKUP_CONFIGS,
     AutoBackupConfig,
-    ensure_agent_owned,
     provision_callback_completed,
     read_auto_backup_config,
 )
@@ -174,7 +173,6 @@ def set_auto_backup(
     """
     with open(AUTO_BACKUP_CONFIGS[kind], "w") as f:
         f.write(config.model_dump_json())
-    ensure_agent_owned(AUTO_BACKUP_CONFIGS[kind])
     return config
 
 

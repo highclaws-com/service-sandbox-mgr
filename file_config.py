@@ -25,9 +25,8 @@ PROVISION_CALLBACK_MARKER = os.environ.get(
 )
 
 AUTO_BACKUP_CONFIGS = {
-    "agents": "/host_config/agents_auto_backup.json",
-    "browser": "/host_config/browser_auto_backup.json",
-    "databases": "/host_config/databases_auto_backup.json",
+    kind: os.path.join(os.environ["JFS_MNT"], f"{kind}_auto_backup.json")
+    for kind in ("agents", "browser", "databases")
 }
 
 BROWSER_EGRESS_CONFIG_FILE = os.environ.get(
