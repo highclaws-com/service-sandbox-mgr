@@ -1,10 +1,8 @@
 import json
 import os
-import random
 import secrets
 import shutil
 import subprocess
-import traceback
 import zipfile
 from pathlib import Path
 
@@ -16,12 +14,12 @@ from backup import (
     PARTIAL_BACKUP_PREFIX,
     existing_backup_file,
     new_backup_path,
-    recent_backups,
+    prune_backups,
     run_backup,
 )
 from disks import DISKS_DIR, is_valid_disk_name
 from docker_utils import docker_containers
-from file_config import NO_AUTO_BACKUP_MARKERS, ensure_agent_owned
+from file_config import ensure_agent_owned
 
 # Database Configuration
 DB_HOST = os.environ.get("DB_HOST")
@@ -35,9 +33,6 @@ MAX_USER_DATABASES = int(os.environ.get("MAX_USER_DATABASES", "2"))
 GUACAMOLE_DB_NAME = os.environ["GUACAMOLE_DB_NAME"]
 GUACAMOLE_DB_USER = os.environ["GUACAMOLE_DB_USER"]
 GUACAMOLE_DB_PASSWORD = os.environ["GUACAMOLE_DB_PASSWORD"]
-
-DATABASES_AUTO_BACKUP_INTERVAL_SECONDS = 3 * 3600
-DATABASES_BACKUP_RETENTION = 3
 
 router = APIRouter()
 
@@ -168,22 +163,7 @@ def _backup_databases():
     finally:
         Path(partial_path).unlink(missing_ok=True)
 
-    for backup in recent_backups(
-        "databases", recent_k=None,
-    )[DATABASES_BACKUP_RETENTION:]:
-        os.remove(os.path.join(DISKS_DIR, backup["name"]))
-
-
-def schedule_databases_backup(shutdown_event):
-    while not shutdown_event.wait(
-        DATABASES_AUTO_BACKUP_INTERVAL_SECONDS + random.uniform(60, 300),
-    ):
-        if os.path.exists(NO_AUTO_BACKUP_MARKERS["databases"]):
-            continue
-        try:
-            backup_databases()
-        except Exception:
-            traceback.print_exc()
+    prune_backups("databases")
 
 
 @router.post("/api/v1/db/{name}")
@@ -327,8 +307,9 @@ def list_db_and_tables():
 @router.put("/api/v1/databases/backup")
 def backup_databases():
     """Back up all user databases to a zip in the worktrees root, and delete
-    older database backups so that only the newest 3 remain. Without user
-    databases, no zip is written.
+    older database backups so that only the newest `retention` remain; see
+    /api/v1/databases/auto-backup. Without user databases, no zip is
+    written.
 
     Returns status:string. 202: the backup is still running after
     BACKUP_REPLY_WAIT_SECONDS; it continues, so check /worktrees for the new

@@ -103,15 +103,15 @@ async def lifespan(app: FastAPI):
     thread_indexing.start()
 
     thread_hermes_profiles_backup = threading.Thread(
-        target=agents.schedule_hermes_profiles_backup,
-        args=(shutdown_event,),
+        target=backup.schedule_auto_backup,
+        args=("agents", agents.backup_agent_profiles, shutdown_event),
         daemon=True,
     )
     thread_hermes_profiles_backup.start()
 
     thread_databases_backup = threading.Thread(
-        target=databases.schedule_databases_backup,
-        args=(shutdown_event,),
+        target=backup.schedule_auto_backup,
+        args=("databases", databases.backup_databases, shutdown_event),
         daemon=True,
     )
     thread_databases_backup.start()

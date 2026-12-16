@@ -5,9 +5,11 @@ import re
 import shutil
 import subprocess
 import urllib.request
+from typing import Literal
 import yaml
 import tomlkit
 from fastapi import HTTPException
+from pydantic import BaseModel, Field
 
 from docker_utils import bitwarden_session
 
@@ -22,10 +24,10 @@ PROVISION_CALLBACK_MARKER = os.environ.get(
     "PROVISION_CALLBACK_MARKER", f"{HERMES_DIR}/provision_callback_completed",
 )
 
-# Each exists only when the user turned off that kind of scheduled backup.
-NO_AUTO_BACKUP_MARKERS = {
-    "agents": os.path.join(HERMES_DIR, "profiles_no_auto_backup"),
-    "databases": "/host_config/databases_no_auto_backup",
+AUTO_BACKUP_CONFIGS = {
+    "agents": "/host_config/agents_auto_backup.json",
+    "browser": "/host_config/browser_auto_backup.json",
+    "databases": "/host_config/databases_auto_backup.json",
 }
 
 BROWSER_EGRESS_CONFIG_FILE = os.environ.get(
@@ -65,6 +67,22 @@ def ensure_agent_owned(path, recursive=False):
         )
     else:
         os.chown(path, AGENT_UID, AGENT_GID)
+
+
+class AutoBackupConfig(BaseModel):
+    enabled: bool = True
+    interval_hours: float = Field(6, ge=1, le=170)
+    retention: int = Field(3, ge=1, le=5)
+
+
+def read_auto_backup_config(
+    kind: Literal["agents", "browser", "databases"],
+) -> AutoBackupConfig:
+    try:
+        with open(AUTO_BACKUP_CONFIGS[kind]) as f:
+            return AutoBackupConfig.model_validate_json(f.read())
+    except FileNotFoundError:
+        return AutoBackupConfig()
 
 
 def hermes_home(profile: str) -> str:

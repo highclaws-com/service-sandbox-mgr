@@ -14,7 +14,7 @@ from backup import (
     PARTIAL_BACKUP_PREFIX,
     existing_backup_file,
     new_backup_path,
-    recent_backups,
+    prune_backups,
     run_backup,
 )
 from disks import DISKS_DIR
@@ -290,7 +290,7 @@ def _write_browser_profile_zip(partial_path):
                     archive.write(path, path.relative_to(profile))
 
 
-def _backup_browser_profile(retention: int):
+def _backup_browser_profile():
     backup = new_backup_path(DISKS_DIR, "browser-profile")
     # Zipping can take minutes. If a partial zip is listed, deleting the
     # sandbox counts it as the latest backup, and the new sandbox restores a
@@ -311,14 +311,14 @@ def _backup_browser_profile(retention: int):
             Path(partial_path).unlink(missing_ok=True)
             if running:
                 start_browser()
-        for backup in recent_backups("browser", recent_k=None)[retention:]:
-            os.remove(os.path.join(DISKS_DIR, backup["name"]))
+        prune_backups("browser")
 
 
 @router.put("/api/v1/browser/backup")
-def backup_browser_profile(retention: int = Body(3, embed=True, ge=1)):
+def backup_browser_profile():
     """Back up the browser profile to a zip in the worktrees root, and delete
-    older browser backups so that only the newest `retention` remain.
+    older browser backups so that only the newest `retention` remain; see
+    /api/v1/browser/auto-backup.
 
     A running browser is stopped while the backup runs and started again
     afterwards; a stopped browser stays stopped.
@@ -327,7 +327,7 @@ def backup_browser_profile(retention: int = Body(3, embed=True, ge=1)):
     zip later.
     409: a previous browser backup is still running.
     """
-    return run_backup("browser", _backup_browser_profile, retention)
+    return run_backup("browser", _backup_browser_profile)
 
 
 @router.put("/api/v1/browser/restore")

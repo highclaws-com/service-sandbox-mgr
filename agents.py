@@ -1,10 +1,8 @@
 import json
 import os
-import random
 import secrets
 import subprocess
 import threading
-import traceback
 import urllib.request
 from pathlib import Path
 
@@ -13,7 +11,7 @@ from fastapi import APIRouter, Body, HTTPException, Query
 from backup import (
     existing_backup_file,
     new_backup_path,
-    recent_backups,
+    prune_backups,
     run_backup,
 )
 from disks import DISKS_DIR
@@ -26,7 +24,6 @@ from docker_utils import (
 from file_config import (
     HERMES_PROFILES_DIR,
     HERMES_PROFILE_STAGING_DIR,
-    NO_AUTO_BACKUP_MARKERS,
     PROFILE_NAME_REGEX,
     cleanup_staged_profiles,
     clear_profile_remnants,
@@ -38,7 +35,6 @@ from file_config import (
     get_hermes_agents,
     get_hermes_persona_prompts,
     get_hermes_timezone,
-    provision_callback_completed,
     reload_profile_configs,
     set_hermes_agent,
     update_connector_IMs,
@@ -54,10 +50,6 @@ MAX_SANDBOX_AGENTS = int(os.environ["MAX_SANDBOX_AGENTS"])
 EVENT_API_BASE_URL = os.environ.get("EVENT_API_BASE_URL").rstrip("/")
 EVENT_API_TIMEOUT_SECONDS = int(os.environ.get("EVENT_API_TIMEOUT_SECONDS", "2"))
 
-# Seconds between scheduled agent profile backups: 3h -> 10800.
-HERMES_PROFILES_AUTO_BACKUP_INTERVAL_SECONDS = 3 * 3600
-# Newest agent profile backup zips kept; older ones are deleted.
-HERMES_PROFILES_BACKUP_RETENTION = 3
 # The core supervisor owns hermes-gateway. Its config is outside supervisorctl's
 # default search paths and its socket is root-only, so restarts must pass -c and
 # run as the image's default user (root).
@@ -86,10 +78,7 @@ def _backup_agent_profiles():
             raise
 
         # We don't commit any delete if any backup is failed.
-        for backup in recent_backups(
-            "agents", recent_k=None,
-        )[HERMES_PROFILES_BACKUP_RETENTION:]:
-            os.remove(os.path.join(DISKS_DIR, backup["name"]))
+        prune_backups("agents")
 
 
 def get_crons_unread_total():
@@ -142,23 +131,6 @@ def _publish_staged_profiles(profile_ids: list[str]):
         "notify_multiplexer_profiles_changed('default')",
         user="agent",
     )
-
-
-def schedule_hermes_profiles_backup(shutdown_event):
-    # wait() returns True only on shutdown, so the first backup runs one
-    # interval after startup, not on every manager restart.
-    while not shutdown_event.wait(
-        HERMES_PROFILES_AUTO_BACKUP_INTERVAL_SECONDS + random.uniform(60, 300),
-    ):
-        if (
-            not provision_callback_completed()
-            or os.path.exists(NO_AUTO_BACKUP_MARKERS["agents"])
-        ):
-            continue
-        try:
-            backup_agent_profiles()
-        except Exception:
-            traceback.print_exc()
 
 
 def update_any_buzz_profile(profile: str):
@@ -500,7 +472,8 @@ def _update_agents(agents: list[dict]):
 @router.put("/api/v1/agents/backup")
 def backup_agent_profiles():
     """Back up all agent profiles to a zip in the worktrees root, and delete
-    older agent backups so that only the newest 3 remain.
+    older agent backups so that only the newest `retention` remain; see
+    /api/v1/agents/auto-backup.
 
     Returns status:string. 202: the backup is still running after
     BACKUP_REPLY_WAIT_SECONDS; it continues, so check /worktrees for the new
