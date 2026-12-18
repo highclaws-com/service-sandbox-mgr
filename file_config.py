@@ -426,8 +426,8 @@ def _reload_hermes_yaml(
     )
     model_cfg = yaml_data.get("model") or {}
     model_cfg["default"] = model_id
-    # Hermes uses "custom:sandbox_proxy" for the proxy, so retain the upstream
-    # provider for agent metadata.
+    # model.provider is always custom:sandbox_proxy, so write the real provider
+    # here for the console, e.g. source_provider: opencode-go
     if provider:
         model_cfg["source_provider"] = provider
     else:
