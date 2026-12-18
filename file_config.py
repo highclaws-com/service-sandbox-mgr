@@ -418,6 +418,10 @@ def _reload_hermes_yaml(
     proxy_cfg = yaml_data["providers"]["sandbox_proxy"]
     proxy_cfg["api_key"] = virtual_key_name
     proxy_cfg["api_mode"] = api_mode
+    proxy_cfg["session_affinity_header"] = (
+        "CommandCode-Session-Id" if provider == "commandcode"
+        else "x-opencode-session"
+    )
     model_cfg = yaml_data.get("model") or {}
     model_cfg["default"] = model_id
     # Hermes uses "custom:sandbox_proxy" for the proxy, so retain the upstream
