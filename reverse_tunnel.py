@@ -25,7 +25,7 @@ def _new_key(path):
     # the old key or the new one. Only the private key is kept.
     with tempfile.TemporaryDirectory(dir=REVERSE_SSH_DIR) as tmp:
         subprocess.run(
-            ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", f"{tmp}/key"],
+            ["ssh-keygen", "-q", "-t", "rsa", "-b", "3072", "-N", "", "-f", f"{tmp}/key"],
             check=True,
         )
         os.replace(f"{tmp}/key", path)
