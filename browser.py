@@ -72,6 +72,7 @@ def _get_browser_egress_connect():
         "browser_egress_wg_ip": BROWSER_EGRESS_WG_IP,
         "allowed_ips": "10.8.0.0/16",
         "wg_remote_public_key": peer[0] if peer else None,
+        "has_preshared_key": bool(peer) and peer[1] != "(none)",
         "latest_handshake": int(peer[4]) if peer else 0,
         "healthy": healthy,
     }
@@ -182,7 +183,7 @@ def get_browser_egress_connect():
 
     Returns status:string, wg_local_public_key:string, browser_egress_wg_ip:string,
     allowed_ips:string, wg_remote_public_key:string|null,
-    latest_handshake:integer, healthy:boolean.
+    has_preshared_key:boolean, latest_handshake:integer, healthy:boolean.
     """
     _, state = _get_browser_egress_connect()
     return {"status": "ok", **state}
@@ -192,33 +193,42 @@ def get_browser_egress_connect():
 def update_browser_egress_connect(payload: dict = Body(
     ...,
     json_schema_extra={
-        "properties": {"public_key": {"type": "string"}},
+        "properties": {
+            "public_key": {"type": "string"},
+            "preshared_key": {"type": "string"},
+        },
         "required": ["public_key"],
     },
 )):
-    """Set the egress device's WireGuard public key.
+    """Set the egress device's WireGuard public key and preshared key.
 
+    Without preshared_key, a device that is already registered keeps its own.
     Returns the same fields as GET; healthy may still be false.
-    400: public_key is missing or invalid.
+    400: public_key is missing, or a key is invalid.
     """
     new_public_key = str(payload.get("public_key", "")).strip()
     if not new_public_key:
         raise HTTPException(status_code=400, detail="Missing public_key")
+    preshared_key = str(payload.get("preshared_key", "")).strip()
 
     container_id, state = _get_browser_egress_connect()
-    command = ["docker", "exec", container_id, "wg", "set", "wg0"]
+    command = ["docker", "exec", "-i", container_id, "wg", "set", "wg0"]
     if state["wg_remote_public_key"] and state["wg_remote_public_key"] != new_public_key:
         command += ["peer", state["wg_remote_public_key"], "remove"]
     command += ["peer", new_public_key, "allowed-ips", f"{BROWSER_EGRESS_WG_IP}/32"]
+    if preshared_key:
+        command += ["preshared-key", "/dev/stdin"]
 
     try:
-        subprocess.run(command, capture_output=True, text=True, check=True)
+        subprocess.run(
+            command, input=preshared_key, capture_output=True, text=True, check=True,
+        )
         subprocess.run(
             ["docker", "exec", container_id, "sh", "-c", "wg showconf wg0 > /config/wg_confs/wg0.conf"],
             check=True,
         )
     except subprocess.CalledProcessError as e:
-        raise HTTPException(status_code=400, detail=e.stderr or "Invalid public_key") from e
+        raise HTTPException(status_code=400, detail=e.stderr or "Invalid key") from e
 
     # The peer is installed immediately, but its handshake and SOCKS listener
     # can take a few seconds to become reachable on the first connection.
