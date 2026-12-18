@@ -113,8 +113,10 @@ def get_hermes_agent_name(profile: str) -> str | None:
 
 
 def _get_hermes_agent_model(profile: str) -> dict | None:
-    # A profile's config.yaml contains its active model, alongside other Hermes
-    # settings: model: {default: openai/gpt-5, source_provider: openrouter}
+    # Reads the model block of the profile's config.yaml, e.g.
+    #   model:
+    #     default: openai/gpt-5
+    #     source_provider: openrouter
     with open(_get_hermes_path(profile, "config.yaml"), "r") as f:
         model_cfg = (yaml.safe_load(f) or {}).get("model", {})
 
