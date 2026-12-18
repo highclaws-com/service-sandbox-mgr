@@ -389,6 +389,8 @@ def update_agents(agents: list[dict] = Body(embed=True, json_schema_extra={
                 "auth_method": {"type": "string", "default": "token"},
                 "custom_base_url": {"type": "string",
                     "examples": ["https://api.example.com"]},
+                "api_mode": {"type": "string", "default": "chat_completions",
+                    "enum": ["chat_completions", "codex_responses"]},
                 "key": {"type": "object", "additionalProperties": True,
                     "examples": [{"key": "..."}]},
             }},

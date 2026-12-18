@@ -114,8 +114,7 @@ def get_hermes_agent_name(profile: str) -> str | None:
 
 def _get_hermes_agent_model(profile: str) -> dict | None:
     # A profile's config.yaml contains its active model, alongside other Hermes
-    # settings: model: {default: openai/gpt-5, api_key: vk-profile-default,
-    # source_provider: openrouter}
+    # settings: model: {default: openai/gpt-5, source_provider: openrouter}
     with open(_get_hermes_path(profile, "config.yaml"), "r") as f:
         model_cfg = (yaml.safe_load(f) or {}).get("model", {})
 
@@ -408,6 +407,7 @@ def _set_model_context_len(yaml_data, provider, model_id):
 def _reload_hermes_yaml(
     model_id: str = "unset",
     virtual_key_name: str = "unset",
+    api_mode: str = "chat_completions",
     provider: str = None,
     profile: str = "default",
 ):
@@ -415,11 +415,13 @@ def _reload_hermes_yaml(
     with open(path, "r") as f:
         yaml_data = yaml.safe_load(f) or {}
 
+    proxy_cfg = yaml_data["providers"]["sandbox_proxy"]
+    proxy_cfg["api_key"] = virtual_key_name
+    proxy_cfg["api_mode"] = api_mode
     model_cfg = yaml_data.get("model") or {}
     model_cfg["default"] = model_id
-    model_cfg["api_key"] = virtual_key_name
-    # Hermes uses "custom" for the proxy, so retain the upstream provider for
-    # agent metadata.
+    # Hermes uses "custom:sandbox_proxy" for the proxy, so retain the upstream
+    # provider for agent metadata.
     if provider:
         model_cfg["source_provider"] = provider
     else:
@@ -452,7 +454,10 @@ def reload_profile_configs(profile_models: list[tuple[str, dict]]):
         else:
             virtual_key_name = f"vk-profile-{profile}"
 
-        _reload_hermes_yaml(model_id, virtual_key_name, provider=provider, profile=profile)
+        _reload_hermes_yaml(
+            model_id, virtual_key_name, model.get("api_mode", "chat_completions"),
+            provider=provider, profile=profile,
+        )
 
 
 def _read_hermes_env(profile: str) -> list[str]:
