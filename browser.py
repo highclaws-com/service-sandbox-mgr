@@ -202,7 +202,7 @@ def update_browser_egress_connect(payload: dict = Body(
 )):
     """Set the egress device's WireGuard public key and preshared key.
 
-    Without preshared_key, a device that is already registered keeps its own.
+    Omit preshared_key to keep a registered device's key or send "" to clear it.
     Returns the same fields as GET; healthy may still be false.
     400: public_key is missing, or a key is invalid.
     """
@@ -216,8 +216,8 @@ def update_browser_egress_connect(payload: dict = Body(
     if state["wg_remote_public_key"] and state["wg_remote_public_key"] != new_public_key:
         command += ["peer", state["wg_remote_public_key"], "remove"]
     command += ["peer", new_public_key, "allowed-ips", f"{BROWSER_EGRESS_WG_IP}/32"]
-    if preshared_key:
-        command += ["preshared-key", "/dev/stdin"]
+    if "preshared_key" in payload:
+        command += ["preshared-key", "/dev/stdin" if preshared_key else "/dev/null"]
 
     try:
         subprocess.run(
