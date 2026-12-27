@@ -4,7 +4,10 @@ import secrets
 import subprocess
 import threading
 import urllib.request
+from contextlib import closing
+from http.client import HTTPConnection
 from pathlib import Path
+from uuid import uuid4
 
 from fastapi import APIRouter, Body, HTTPException, Query
 
@@ -370,6 +373,73 @@ def list_agents():
     model:object|null.
     """
     return {"agents": get_hermes_agents()}
+
+
+@router.post("/api/v1/voice/session")
+def voice_session(sdp: str = Body(embed=True, min_length=1, max_length=262144)):
+    if not any(
+        a["model"] and a["model"]["provider"] == "openai-codex"
+        for a in get_hermes_agents()
+    ):
+        raise HTTPException(403, "voice_unassigned")
+
+    call_id = str(uuid4())
+    instructions = (
+        "You are the live voice agent for this sandbox. "
+        "Delegate questions and tasks to the sandbox assistant. "
+        "Keep chatting in the user's language. Relay results as they arrive, "
+        "referring to the assistant in the third person."
+    )
+
+    session = {
+        "model": "gpt-live-1.1-codex",
+        "delegation": {"type": "client"},
+        "instructions": instructions,
+        "initial_items": [
+            {
+                "type": "message",
+                "role": "developer",
+                "content": [
+                    {
+                        "type": "input_text",
+                        "text": instructions,
+                    },
+                ],
+            },
+        ],
+    }
+
+    with closing(HTTPConnection("sandbox_model_proxy", 18790, timeout=30)) as proxy:
+        proxy.request(
+            "POST",
+            "/realtime/calls?intent=quicksilver&architecture=avas",
+            json.dumps({
+                "sdp": sdp,
+                "session": session,
+            }),
+            headers={
+                "Authorization": "Bearer vk-openai-codex",
+                "Content-Type": "application/json",
+                "User-Agent": "HermesAgent/1.0",
+                "originator": "hermes-agent",
+                "OpenAI-Alpha": "quicksilver=v2",
+                "session-id": call_id,
+                "thread-id": call_id,
+                "x-session-id": call_id,
+            },
+        )
+
+        with proxy.getresponse() as response:
+            if response.status == 429:
+                raise HTTPException(429, "voice_limit")
+            if response.status in (401, 403):
+                raise HTTPException(403, "voice_denied")
+
+            answer = response.read(262144)
+            if not 200 <= response.status < 300 or not answer.startswith(b"v=0"):
+                raise HTTPException(502, "voice_failed")
+
+            return {"sdp": answer.decode()}
 
 
 # Serializes agent updates so fixed staging directories have one writer.
