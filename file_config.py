@@ -426,6 +426,14 @@ def _reload_hermes_yaml(
     )
     model_cfg = yaml_data.get("model") or {}
     model_cfg["default"] = model_id
+
+    # Migration code: configs created before 2026-12-18 have `provider: custom`
+    # and our key, URL and mode under `model:`.
+    if model_cfg.get("provider") == "custom":
+        model_cfg["provider"] = "custom:sandbox_proxy"
+        for key in ("api_key", "base_url", "api_mode"):
+            model_cfg.pop(key, None)
+
     # model.provider is always custom:sandbox_proxy, so write the real provider
     # here for the console, e.g. source_provider: opencode-go
     if provider:
@@ -436,6 +444,14 @@ def _reload_hermes_yaml(
     # A new profile's image config has no sandbox timezone, so copy it from the default agent.
     # If this is the default agent, the value stays the same.
     yaml_data["timezone"] = get_hermes_timezone()["timezone"]
+
+    # Migration code: configs created before 2026-12-27 do not list the image's
+    # skills folder.
+    skills_cfg = yaml_data.setdefault("skills", {})
+    external_dirs = skills_cfg.setdefault("external_dirs", [])
+    if "/home/agent/hermes-init/skills" not in external_dirs:
+        external_dirs.append("/home/agent/hermes-init/skills")
+
     _set_model_context_len(yaml_data, provider, model_id)
 
     with open(path, "w") as f:
