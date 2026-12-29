@@ -387,8 +387,11 @@ def voice_session(sdp: str = Body(embed=True, min_length=1, max_length=262144)):
     instructions = (
         "You are the live voice agent for this sandbox. "
         "Delegate questions and tasks to the sandbox assistant. "
-        "Keep chatting in the user's language. Relay results as they arrive, "
-        "referring to the assistant in the third person."
+        "While it works, delegate every correction, addition, and stop request "
+        "right away; they will steer and reach the running task. "
+        "Never say a task has stopped until the assistant confirms it. "
+        "Refer to the delegated sandbox assistant in the third person. "
+        "When the user asks to hear a text, read the assistant's reply word for word."
     )
 
     session = {
