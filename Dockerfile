@@ -1,7 +1,7 @@
 # Schema source only; this stage is discarded.
 FROM guacamole/guacamole:1.6.0 AS guacamole
 
-FROM python:3.14.9-slim-trixie
+FROM python:3.14.11-slim-trixie
 
 WORKDIR /app
 
